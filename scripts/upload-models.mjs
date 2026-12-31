@@ -7,11 +7,13 @@ import {
   CHECKSUM_ASSET,
   DEFAULT_MANIFEST,
   DEFAULT_MODEL_DIR,
-  DEFAULT_REPO,
+  DEFAULT_RELEASE_CONFIG,
   collectModelAssets,
   fileExists,
   normalizeModelTag,
   parseCliArgs,
+  readModelReleaseConfig,
+  resolveModelRepos,
   sha256File,
   writeChecksumFile,
 } from "./model-release-assets.mjs";
@@ -27,7 +29,7 @@ Version examples:
   0.4.0 | v0.4.0 | models-v0.4.0
 
 Options:
-  --repo=<owner/name>    GitHub repository (default: ${DEFAULT_REPO})
+  --repo=<owner/name>    GitHub repository (default: repo from ${DEFAULT_RELEASE_CONFIG})
   --manifest=<path>      Model manifest (default: ${DEFAULT_MANIFEST})
   --dir=<path>           Model directory (default: ${DEFAULT_MODEL_DIR})
   --dry-run              Print what would be uploaded
@@ -88,7 +90,9 @@ async function main() {
     throw new Error("Upload requires an explicit version tag.");
   }
 
-  const repo = String(options.repo ?? DEFAULT_REPO);
+  const config = await readModelReleaseConfig(resolveFromRoot(DEFAULT_RELEASE_CONFIG));
+  const explicitRepo = typeof options.repo === "string" ? options.repo : undefined;
+  const [repo] = resolveModelRepos({ explicitRepo, config });
   const manifestPath = resolveFromRoot(String(options.manifest ?? DEFAULT_MANIFEST));
   const modelDir = resolveFromRoot(String(options.dir ?? DEFAULT_MODEL_DIR));
   const title = positionals[1] ?? `ONNX models ${tag.replace(/^models-/, "")}`;

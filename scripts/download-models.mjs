@@ -9,13 +9,15 @@ import {
   CHECKSUM_ASSET,
   DEFAULT_MANIFEST,
   DEFAULT_MODEL_DIR,
-  DEFAULT_REPO,
-  collectModelAssets,
+  DEFAULT_RELEASE_CONFIG,
   assetNameFromModelUrl,
+  collectManifestEntries,
   fileExists,
   normalizeModelTag,
   parseChecksumText,
   parseCliArgs,
+  readModelReleaseConfig,
+  resolveModelRepos,
   sha256File,
 } from "./model-release-assets.mjs";
 
@@ -25,6 +27,8 @@ function usage() {
   console.log(`Usage: node scripts/download-models.mjs [version] [options]
 
 Downloads model assets listed in public/models/models.json from a models-* GitHub Release.
+Repositories are resolved from ${DEFAULT_RELEASE_CONFIG} (repo + fallbackRepos).
+Each asset must match the size and SHA-256 declared in models.json.
 
 Version:
   latest                 Find the newest models-* release (default)
@@ -32,7 +36,7 @@ Version:
   models-v0.4.0          Used as-is
 
 Options:
-  --repo=<owner/name>    GitHub repository (default: ${DEFAULT_REPO})
+  --repo=<owner/name>    Override the primary GitHub repository (fallbacks from config still apply)
   --manifest=<path>      Model manifest (default: ${DEFAULT_MANIFEST})
   --dest=<path>          Download directory (default: ${DEFAULT_MODEL_DIR})
   --force                Re-download existing files
@@ -104,15 +108,40 @@ async function downloadFile(url, targetPath) {
   }
 }
 
-async function verifyChecksum(filePath, name, checksums) {
-  const expected = checksums.get(name);
-  if (!expected) {
-    return;
+function releaseUrl(repo, tag, asset) {
+  return `https://github.com/${repo}/releases/download/${tag}/${asset}`;
+}
+
+async function verifyAsset(filePath, asset, expected) {
+  const info = await stat(filePath);
+  if (info.size !== expected.size) {
+    throw new Error(`Size mismatch for ${asset}: expected ${expected.size}, got ${info.size}`);
   }
   const actual = await sha256File(filePath);
-  if (actual !== expected) {
-    throw new Error(`Checksum mismatch for ${name}: expected ${expected}, got ${actual}`);
+  if (actual !== expected.sha256) {
+    throw new Error(`SHA-256 mismatch for ${asset}: expected ${expected.sha256}, got ${actual}`);
   }
+}
+
+async function downloadAssetWithFallback(asset, expected, { repos, tag, targetPath }) {
+  const failures = [];
+  for (const repo of repos) {
+    const url = releaseUrl(repo, tag, asset);
+    try {
+      console.log(`Download ${asset} from ${repo}/${tag}`);
+      await downloadFile(url, targetPath);
+      await verifyAsset(targetPath, asset, expected);
+      return;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      failures.push(`${repo}: ${message}`);
+      await rm(targetPath, { force: true });
+      console.warn(`Attempt failed for ${asset} on ${repo}/${tag}: ${message}`);
+    }
+  }
+  throw new Error(
+    `Failed to download ${asset} from all configured model releases:\n${failures.map((line) => `  - ${line}`).join("\n")}`,
+  );
 }
 
 async function existingAssetsMatchManifest(manifestPath, destDir) {
@@ -142,7 +171,9 @@ async function main() {
     return;
   }
 
-  const repo = String(options.repo ?? DEFAULT_REPO);
+  const config = await readModelReleaseConfig(resolveFromRoot(DEFAULT_RELEASE_CONFIG));
+  const explicitRepo = typeof options.repo === "string" ? options.repo : undefined;
+  const repos = resolveModelRepos({ explicitRepo, config });
   const manifestPath = resolveFromRoot(String(options.manifest ?? DEFAULT_MANIFEST));
   const destDir = resolveFromRoot(String(options.dest ?? DEFAULT_MODEL_DIR));
   const force = options.force === true;
@@ -152,20 +183,38 @@ async function main() {
 
   let tag = normalizeModelTag(requestedTag);
   if (tag === "latest") {
-    tag = await resolveLatestModelTag(repo);
+    let lastError;
+    for (const repo of repos) {
+      try {
+        tag = await resolveLatestModelTag(repo);
+        break;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (tag === "latest") {
+      throw lastError instanceof Error ? lastError : new Error("No models-* release found");
+    }
   }
 
-  const assets = await collectModelAssets(manifestPath);
-  const baseUrl = `https://github.com/${repo}/releases/download/${tag}`;
+  const entries = await collectManifestEntries(manifestPath);
+  const assets = [...entries.keys()].sort((a, b) => a.localeCompare(b));
 
-  console.log(`Model release: ${repo}/${tag}`);
+  console.log(`Model release: ${tag}`);
+  console.log(`Repositories (in order): ${repos.join(", ")}`);
   console.log(`Manifest: ${manifestPath}`);
   console.log(`Destination: ${destDir}`);
   for (const asset of assets) {
-    console.log(`  - ${asset}`);
+    const expected = entries.get(asset);
+    console.log(`  - ${asset} (${expected.size} bytes, sha256 ${expected.sha256.slice(0, 12)}...)`);
   }
 
   if (dryRun) {
+    for (const asset of assets) {
+      for (const repo of repos) {
+        console.log(`  ${asset} <- ${releaseUrl(repo, tag, asset)}`);
+      }
+    }
     return;
   }
 
@@ -176,26 +225,53 @@ async function main() {
     return;
   }
 
-  const checksumText = await fetchTextIfExists(`${baseUrl}/${CHECKSUM_ASSET}`);
+  let checksumText = null;
+  let checksumRepo = null;
+  for (const repo of repos) {
+    try {
+      const text = await fetchTextIfExists(releaseUrl(repo, tag, CHECKSUM_ASSET));
+      if (text) {
+        checksumText = text;
+        checksumRepo = repo;
+        break;
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(`Could not read ${CHECKSUM_ASSET} from ${repo}/${tag}: ${message}`);
+    }
+  }
   const checksums = checksumText ? parseChecksumText(checksumText) : new Map();
   if (checksumText) {
     await writeFile(join(destDir, CHECKSUM_ASSET), checksumText, "utf8");
-    console.log(`Saved ${CHECKSUM_ASSET}`);
+    console.log(`Saved ${CHECKSUM_ASSET} from ${checksumRepo}/${tag}`);
+    for (const [asset, expected] of entries) {
+      const declared = checksums.get(asset);
+      if (declared && declared !== expected.sha256) {
+        throw new Error(
+          `${CHECKSUM_ASSET} from ${checksumRepo} disagrees with models.json for ${asset}: ${declared} !== ${expected.sha256}`,
+        );
+      }
+    }
   } else {
-    console.log(`${CHECKSUM_ASSET} not found; downloads will not be checksum verified`);
+    console.log(`${CHECKSUM_ASSET} not found in any configured repository; verifying against models.json only`);
   }
 
   for (const asset of assets) {
+    const expected = entries.get(asset);
     const targetPath = join(destDir, asset);
     if (!force && await fileExists(targetPath)) {
-      await verifyChecksum(targetPath, asset, checksums);
-      console.log(`Skip existing ${asset}`);
+      try {
+        await verifyAsset(targetPath, asset, expected);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`Existing ${asset} failed verification (${message}). Re-run with --force to re-download.`);
+      }
+      console.log(`Skip existing ${asset} (verified)`);
       continue;
     }
 
-    console.log(`Download ${asset}`);
-    await downloadFile(`${baseUrl}/${asset}`, targetPath);
-    await verifyChecksum(targetPath, asset, checksums);
+    await downloadAssetWithFallback(asset, expected, { repos, tag, targetPath });
+    console.log(`Verified ${asset} (size + sha256)`);
   }
 
   console.log("Model download complete.");
