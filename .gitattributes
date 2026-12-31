@@ -1,2 +1,3 @@
 public/ort/*.mjs text eol=lf
 public/models/paddleocr_v6_dict.txt text eol=lf
+public/models/korean_ppocr_v5_dict.txt text eol=lf
