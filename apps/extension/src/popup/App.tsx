@@ -984,7 +984,7 @@ export function App() {
           <div className="popup-header-meta">
             <Button asChild variant="ghost" className="popup-header-github">
               <a
-                href="https://github.com/tianqiaimanfan/tianqiaimanfan"
+                href="https://github.com/wxcdxmn/tianqiaimanfan"
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="GitHub"
