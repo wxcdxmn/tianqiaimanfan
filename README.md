@@ -40,6 +40,7 @@
 - [配置翻译通道](#配置翻译通道)
 - [工作原理](#工作原理)
 - [本地模型](#本地模型)
+- [本地大模型翻译（Ollama）](#本地大模型翻译ollama)
 - [从源码构建](#从源码构建)
 - [项目结构](#项目结构)
 - [隐私](#隐私)
@@ -112,6 +113,79 @@ API Key 只保存在你浏览器的扩展存储里，不经过任何第三方中
 
 模型文件在首次使用时自动下载并缓存在浏览器本地，不随仓库分发。
 
+## 本地大模型翻译（Ollama）
+
+识别、去字、排版本来就在本地跑，如果连**翻译**也想留在本机，可以用 [Ollama](https://ollama.com/) 跑一个本地翻译大模型（推荐腾讯混元 **Hy-MT3-1.8B**），扩展通过 OpenAI 兼容接口调用它——整条链路都不离开你的电脑。
+
+### 1. 安装 Ollama 并导入 Hy-MT3
+
+从 [ollama.com](https://ollama.com/download) 安装 Ollama，然后下载 GGUF 模型（HuggingFace `Tencent-Hunyuan/Hy-MT3-1.8B-GGUF`，4bit 量化约 1.4 GB，普通笔记本即可运行；配置充裕可选 7B 或 30B-A3B）。
+
+新建一个 `Modelfile`（文件名任意，放在 GGUF 同目录）：
+
+```dockerfile
+FROM ./Hy-MT3-1.8B-Q4_K_M.gguf
+
+# Hy-MT3 官方推荐采样参数
+PARAMETER temperature 0.7
+PARAMETER top_p 0.6
+PARAMETER top_k 20
+PARAMETER repeat_penalty 1.05
+PARAMETER num_ctx 4096
+```
+
+在该目录打开终端，创建模型：
+
+```bash
+ollama create hy-mt3-local -f Modelfile
+```
+
+> 模型名 `hy-mt3-local` 可自定义，下文配置时保持一致即可；用 `ollama list` 可查看已创建的模型。
+
+### 2. 允许浏览器扩展访问本地 Ollama
+
+Ollama 默认只放行部分来源，需要显式允许扩展来源 `chrome-extension://`，否则请求会被 CORS 拦截：
+
+```powershell
+# Windows PowerShell（改完需重启 Ollama 服务才生效）
+$env:OLLAMA_ORIGINS = "chrome-extension://*"
+ollama serve
+```
+
+```bash
+# macOS / Linux
+OLLAMA_ORIGINS="chrome-extension://*" ollama serve
+```
+
+验证本地模型可用：
+
+```bash
+curl http://127.0.0.1:11434/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model":"hy-mt3-local","stream":false,"messages":[{"role":"user","content":"将以下文本翻译为简体中文，注意只需要输出翻译后的结果，不要额外解释:\n\nこんにちは"}]}'
+```
+
+### 3. 在扩展里启用本地模型
+
+打开扩展弹窗，把翻译服务切到「**大模型**」，按下表填写：
+
+| 设置项 | 填写内容 |
+| --- | --- |
+| LLM 提供商 | 自定义 |
+| Base URL | `http://127.0.0.1:11434/v1` |
+| 模型 | `hy-mt3-local`（与 `ollama list` 中的名称一致） |
+| API Key | 本地 Ollama 不校验，随便填一个非空字符串（如 `ollama`）即可 |
+
+保存后翻译一页试试。此时识别仍由浏览器内本地 ONNX 模型完成，只有识别出的文字会发往 `127.0.0.1:11434` 上的本地模型。
+
+### 使用提示
+
+- **首次翻译较慢**：首次请求要把模型加载进内存，可能等待十几秒，之后会快很多。
+- **显存/内存**：1.8B 4bit 量化约需 2~4 GB；跑 7B 及以上建议独立显存 8 GB 起。显存紧张时优先降低量化等级（Q4_K_M）。
+- **并发与速度**：Ollama 同一时间只处理一个推理请求，扩展已按批发送文本；翻译整页时建议不要同时用其他应用占用显卡。
+- **提示词格式**：Hy-MT3 是专用翻译模型，提示词请使用单轮 `user` 消息、不要加 system prompt，目标语言写全称（`简体中文` / `繁体中文`），官方模板见 [Hy-MT3 仓库](https://github.com/Tencent-Hunyuan/Hy-MT3)。
+- **质量预期**：本地小模型对长句对白表现稳定；拟声词、拟态词偶尔会翻译得不够自然，属于小参数翻译模型的常见现象。
+
 ## 从源码构建
 
 需要 Node.js 24+ 和 npm。
@@ -157,6 +231,8 @@ public/
 **图片会上传到云端吗？** 不会。检测、识别、去字、排版全在本地完成，只有文字会被发送到你选定的翻译服务。
 
 **韩漫和日漫混着看可以吗？** 可以。整页语言门控会自动采样识别并切换对应 OCR 模型。
+
+**能完全离线使用吗？** 可以。翻译服务改用本地 Ollama 模型（见[本地大模型翻译](#本地大模型翻译ollama)），识别、去字、排版与翻译就都在本机完成，无需联网、无需 API Key。
 
 ## 贡献者
 
