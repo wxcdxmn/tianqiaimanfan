@@ -34,6 +34,7 @@ import { OCR_POST_FILTER_RULE_ID } from "./ocrPostFilter/rule";
 import { MaskRefinementImageError, prepareTextMaskGray, refineTextMask, type PreparedTextMaskGray } from "./maskRefinement";
 import { prepareReadingPanels, sortRegionsForRender, type PreparedReadingPanels } from "./readingOrder";
 import { detectBubbles, matchRegionsToBubbles, type BubbleDetection } from "./bubbleDetect";
+import { filterSeamTruncatedRegions } from "./seamTruncation";
 import {
   type ModelRuntime,
   type WorkerSessionHandle,
@@ -1118,6 +1119,17 @@ export async function runPipeline(
   }
 
   throwIfCancelled(signal);
+  // 跨页/截图接缝截断守卫：盒子贴到图像边缘的区域多半是被接缝切开的半个气泡，
+  // OCR 只有半句话，翻译必出残句碎片（错位/重叠/漏翻的主要来源之一）。
+  // 直接跳过翻译与去字，保留原文，宁缺毋乱。
+  const seamCheck = filterSeamTruncatedRegions(latestRegions, originalCanvas.width, originalCanvas.height);
+  if (seamCheck.truncated.length > 0) {
+    logPipelineStage(options.observer, config, 'pipeline.ocr', '跳过贴边可能被跨页接缝截断的区域', {
+      truncatedCount: seamCheck.truncated.length,
+      truncatedRegionIds: seamCheck.truncated.map((region) => region.id),
+    });
+    latestRegions = seamCheck.kept;
+  }
   report(onProgress, "order", "文本顺序排序");
   try {
     const t0 = performance.now();
