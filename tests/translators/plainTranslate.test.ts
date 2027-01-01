@@ -1,8 +1,13 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { createTextTranslator } from '../../packages/text-translation/src/translator';
-import type { TextTranslationConfig } from '../../packages/text-translation/src/contracts';
+import type {
+  PlainTranslationTransportRequest,
+  TextTranslationConfig,
+  TextTranslationRegion,
+  TextTranslationTransport,
+} from '../../packages/text-translation/src/contracts';
 
-type PlainRequest = { text: string; from: string; to: string };
+type PlainRequest = Pick<PlainTranslationTransportRequest, 'text' | 'from' | 'to'>;
 
 function createConfig(overrides: Partial<TextTranslationConfig> = {}): TextTranslationConfig {
   return {
@@ -17,7 +22,10 @@ function createConfig(overrides: Partial<TextTranslationConfig> = {}): TextTrans
   };
 }
 
-function createTransport(handler: (request: PlainRequest) => Promise<string>) {
+function createTransport(handler: (request: PlainRequest) => Promise<string>): {
+  calls: PlainRequest[];
+  transport: TextTranslationTransport;
+} {
   const calls: PlainRequest[] = [];
   return {
     calls,
@@ -33,7 +41,7 @@ function createTransport(handler: (request: PlainRequest) => Promise<string>) {
   };
 }
 
-function regionsOf(...texts: string[]) {
+function regionsOf(...texts: string[]): TextTranslationRegion[] {
   return texts.map((text, index) => ({
     id: `r${index}`,
     sourceText: text,

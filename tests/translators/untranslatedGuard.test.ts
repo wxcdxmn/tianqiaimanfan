@@ -4,7 +4,11 @@ import {
   createTextTranslator,
   looksUntranslated,
 } from '../../packages/text-translation/src/translator';
-import type { TextTranslationConfig } from '../../packages/text-translation/src/contracts';
+import type {
+  TextTranslationConfig,
+  TextTranslationRegion,
+  TextTranslationTransport,
+} from '../../packages/text-translation/src/contracts';
 
 function createConfig(overrides: Partial<TextTranslationConfig> = {}): TextTranslationConfig {
   return {
@@ -19,7 +23,10 @@ function createConfig(overrides: Partial<TextTranslationConfig> = {}): TextTrans
   };
 }
 
-function createTransport(handler: (text: string) => Promise<string>) {
+function createTransport(handler: (text: string) => Promise<string>): {
+  calls: string[];
+  transport: TextTranslationTransport;
+} {
   const calls: string[] = [];
   return {
     calls,
@@ -35,7 +42,7 @@ function createTransport(handler: (text: string) => Promise<string>) {
   };
 }
 
-function regionsOf(...texts: string[]) {
+function regionsOf(...texts: string[]): TextTranslationRegion[] {
   return texts.map((text, index) => ({
     id: `r${index}`,
     sourceText: text,

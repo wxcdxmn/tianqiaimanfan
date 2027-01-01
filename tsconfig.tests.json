@@ -3,5 +3,9 @@
   "compilerOptions": {
     "types": ["@webgpu/types", "node", "vite/client", "vitest/globals"]
   },
-  "include": ["apps/extension/src", "tests/**/*.ts"]
+  "include": ["apps/extension/src", "tests/**/*.ts"],
+  "exclude": [
+    "tests/benchmark/**",
+    "tests/extension/benchmarkExtensionControl.test.ts"
+  ]
 }
