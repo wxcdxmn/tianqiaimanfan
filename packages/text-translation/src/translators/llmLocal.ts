@@ -18,12 +18,13 @@ import type { DiagnosticLogObserver } from '@shinobu/diagnostics';
  * （「简体中文」/「繁体中文」）、不返回 JSON。通用 LLM 分支的 system prompt +
  * response_format: json_object 对它完全不对口，会导致漏译、错位、乱码。
  *
- * 本模块剥离成人向词库，只保留通用能力：
- *  - Hy-MT3 官方原生模板（Default / Terminology / Personalization）；
- *  - 零错位编号解析与漏句单句补翻；
- *  - 外文残留（谚文/假名/原文回声）择优重翻；
- *  - 短文本本地兜底（拟声/语气词复用 localPhrases）与假人名防污染门禁；
- *  - 动态 max_tokens（不再被 512 截断）。
+ * 本模块能力：
+ *  - Hy-MT3 官方原生模板（单句裸翻 / 批量编号 / 术语对照）；
+ *  - 官方采样：temperature 0.7 / top_p 0.6 / top_k 20 / repeat_penalty 1.05 / num_ctx 4096；
+ *  - 零错位编号解析（只按显式编号填充，不盲目顺位）与漏句两轮单句补翻；
+ *  - 外文残留（谚文/假名）比较择优，原文回声直接弃用；
+ *  - 人名学习防污染门禁与跨页术语一致性记忆（最多 48 条）；
+ *  - 动态 max_tokens（按批次字数计算，不再固定 512 截断）。
  */
 
 export type LlmLocalRegionInput = {
@@ -63,12 +64,12 @@ export function shouldUseLocalOllamaTranslation(baseUrl: string): boolean {
   return isLocalOllamaBaseUrl(baseUrl);
 }
 
-function resolveTargetScript(to: string): 'simplified' | 'traditional' {
+export function resolveTargetScript(to: string): 'simplified' | 'traditional' {
   const normalized = to.trim().toLowerCase();
   return normalized === 'zh-cht' || normalized === 'zh-tw' ? 'traditional' : 'simplified';
 }
 
-function targetLanguageName(to: string): string {
+export function targetLanguageName(to: string): string {
   return resolveTargetScript(to) === 'traditional' ? '繁体中文' : '简体中文';
 }
 
@@ -76,7 +77,7 @@ function targetLanguageName(to: string): string {
  * 外文残留检测：译文里若仍保留谚文/假名/大段原文回声，说明模型没真正翻译。
  * 返回残留字符数，用于择优录取更干净的候选。
  */
-function countForeignResidue(text: string): number {
+export function countForeignResidue(text: string): number {
   let count = 0;
   for (const ch of text) {
     const code = ch.codePointAt(0) ?? 0;
@@ -91,7 +92,7 @@ function countForeignResidue(text: string): number {
   return count;
 }
 
-function hasHan(text: string): boolean {
+export function hasHan(text: string): boolean {
   return /[\u3400-\u9fff]/.test(text);
 }
 
@@ -102,10 +103,10 @@ function hasHan(text: string): boolean {
  */
 const PERSON_NAME_STOP_WORDS = new Set([
   '哈哈', '呵呵', '嗯', '啊', '呀', '哦', '唉', '唔', '喂', '哼', '嘿', '呼', '嘘',
-  '咚咚', '砰砰', '咔嚓', '哗啦', '轰隆', '啪', '砰', '咣', '咔嚓',
+  '咚咚', '砰砰', '咔嚓', '哗啦', '轰隆', '啪', '砰', '咣',
 ]);
 
-function couldBePersonName(src: string, tr: string): boolean {
+export function couldBePersonName(src: string, tr: string): boolean {
   const cleanSrc = src.trim();
   const cleanTr = tr.trim();
   if (!cleanSrc || !cleanTr) return false;
@@ -126,7 +127,7 @@ function resetPersonNameMemoryForTests(): void {
   personNameMemory.clear();
 }
 
-function rememberStablePersonName(src: string, tr: string): void {
+export function rememberStablePersonName(src: string, tr: string): void {
   const key = src.trim();
   if (!couldBePersonName(src, tr)) return;
   if (!personNameMemory.has(key)) {
@@ -138,7 +139,7 @@ function rememberStablePersonName(src: string, tr: string): void {
   personNameMemory.set(key, tr);
 }
 
-function collectTermPairs(text: string): string[] {
+export function collectTermPairs(text: string): string[] {
   const pairs: string[] = [];
   for (const [src, tr] of personNameMemory) {
     if (src && tr && text.includes(src)) {
@@ -152,7 +153,7 @@ function collectTermPairs(text: string): string[] {
  * Hy-MT3 官方 Default / Terminology 模板（单句裸翻）。
  * 不输出解释、不输出 JSON、不注入 system。
  */
-function buildHyMtSinglePrompt(
+export function buildHyMtSinglePrompt(
   text: string,
   targetLang: string,
   termPairs: string[],
@@ -179,7 +180,7 @@ function buildHyMtSinglePrompt(
  * Hy-MT3 官方 Personalization 模板（批量）。
  * 【待翻译文本】带编号行；【翻译任务】为编号偏好；末条固定官方默认指令。
  */
-function buildHyMtBatchPrompt(
+export function buildHyMtBatchPrompt(
   items: Array<{ text: string }>,
   targetLang: string,
   termPairs: string[],
@@ -207,11 +208,11 @@ function buildHyMtBatchPrompt(
 }
 
 /** 容错识别 `1. `、`1、`、`【1】`、`[1]`、`(1)`、`<1>`、`<|1|>`、`1|` 等前缀。 */
-const NUMBER_PREFIX_RE = /^\s*(\d{1,4})\s*[\.、:：|｜)\]】》>]?(?!\d)\s*/u;
+const NUMBER_PREFIX_RE = /^\s*(?:<\|)?\s*(?:[\[\(（【<]\s*)?(\d{1,4})(?!\d)\s*(?:<\|)?\s*[\]\)）】>|｜]*\s*(?:[\.、:：]\s*)?/u;
 
-type ParsedLine = { index: number; text: string };
+export type ParsedLine = { index: number; text: string };
 
-function parseHyMtBatchOutput(raw: string, count: number): ParsedLine[] {
+export function parseHyMtBatchOutput(raw: string, count: number): ParsedLine[] {
   const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const parsed: ParsedLine[] = [];
   const seen = new Set<number>();
@@ -223,22 +224,24 @@ function parseHyMtBatchOutput(raw: string, count: number): ParsedLine[] {
     if (seen.has(index)) continue;
     const text = line.slice(match[0].length).trim();
     if (!text) continue;
+    // 套话引导行带「1、把每一行...」这类编号，但内容是指令不是译文：
+    // 只过滤包含明确指令关键词的行（台词以「把/按/每」开头是正常情况，不能按首字误杀）。
+    // 先过滤再占号，避免指令行把真正译文挤成「重复编号」而丢失。
+    if (isInstructionLine(text)) continue;
     parsed.push({ index, text });
     seen.add(index);
   }
-  // 套话引导行带「1、把每一行...」这类编号，但内容是指令不是译文：
-  // 只过滤包含明确指令关键词的行（台词以「把/按/每」开头是正常情况，不能按首字误杀）。
-  return parsed.filter((p) => !isInstructionLine(p.text));
+  return parsed;
 }
 
 /** 指令/套话行特征：必须较长且含明确指令关键词，避免误杀短台词。 */
-function isInstructionLine(line: string): boolean {
+export function isInstructionLine(line: string): boolean {
   return line.length > 12
     && /(翻译成|逐行|编号|不要合并|待翻译文本|翻译任务|术语对照|前后一致)/u.test(line);
 }
 
 /** 模型直接输出无编号译文行时的整块回退分配（仅当行数与批次完全一致才启用）。 */
-function parsePlainLines(raw: string, count: number): string[] {
+export function parsePlainLines(raw: string, count: number): string[] {
   const lines = raw
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -251,7 +254,7 @@ function parsePlainLines(raw: string, count: number): string[] {
  * 零错位槽位分配：优先按显式编号填充；仅当「无编号行数 === 剩余空槽数」才顺序填补；
  * 否则绝不盲目顺位填补（交给后续单句补翻）。
  */
-function assignByZeroShift(parsed: ParsedLine[]): Map<number, string> {
+export function assignByZeroShift(parsed: ParsedLine[]): Map<number, string> {
   const slot = new Map<number, string>();
   for (const p of parsed) {
     slot.set(p.index, p.text);
@@ -281,7 +284,7 @@ async function callLlmOnce(
   return typeof content === 'string' ? content.trim() : '';
 }
 
-function dynamicMaxTokens(charCount: number, batch: boolean): number {
+export function dynamicMaxTokens(charCount: number, batch: boolean): number {
   if (batch) {
     return Math.min(1400, Math.max(220, charCount * 3 + 96));
   }
