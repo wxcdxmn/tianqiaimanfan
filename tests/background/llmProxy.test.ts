@@ -447,3 +447,127 @@ describe('proxyApiKeyChatCompletions', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('proxyApiKeyChatCompletions local Ollama branch', () => {
+  const localProxyConfig: LlmChatCompletionsProxyConfig = {
+    provider: 'custom',
+    authMode: 'api_key',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    useCustomModel: true,
+  };
+
+  const localBody = () => ({
+    model: 'hy-mt3-local:latest',
+    messages: [{ role: 'user' as const, content: 'こんにちは' }],
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    delete (globalThis as { __shinobuLocalLlmTimeoutMs?: unknown }).__shinobuLocalLlmTimeoutMs;
+  });
+
+  it('skips the API key, rewrites sampling params and keeps the model name', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json({ choices: [{ message: { content: '你好' } }] }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await proxyApiKeyChatCompletions(createDeepSeekSettings(''), localProxyConfig, {
+      ...localBody(),
+      response_format: { type: 'json_object' },
+    });
+
+    expect(result).toEqual({ choices: [{ message: { content: '你好' } }] });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe('http://127.0.0.1:11434/v1/chat/completions');
+    expect(init?.headers).toMatchObject({ Authorization: 'Bearer ollama' });
+    const sent = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    expect(sent).toMatchObject({
+      model: 'hy-mt3-local:latest',
+      temperature: 0.7,
+      top_p: 0.6,
+      frequency_penalty: 0,
+      presence_penalty: 0,
+      think: false,
+      reasoning_effort: 'none',
+      keep_alive: '30m',
+      max_tokens: 1024,
+      options: { num_ctx: 4096, top_k: 20, repeat_penalty: 1.05 },
+    });
+    expect(sent.response_format).toBeUndefined();
+  });
+
+  it('uses a real AbortController: aborts the in-flight fetch at 60s, not earlier', async () => {
+    vi.useFakeTimers();
+    let aborted = false;
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          aborted = true;
+          reject(init.signal?.reason ?? new Error('aborted'));
+        });
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const pending = proxyApiKeyChatCompletions(createDeepSeekSettings(''), localProxyConfig, localBody());
+    const rejection = expect(pending).rejects.toThrow('本地 Ollama 响应超时');
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(aborted).toBe(true);
+    await rejection;
+  });
+
+  it('resolves /api/tags from the Ollama root and retries once when the model tag differs', async () => {
+    const requestedModels: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === 'http://127.0.0.1:11434/api/tags') {
+        return Response.json({ models: [{ name: 'hy-mt3-local:latest' }] });
+      }
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      requestedModels.push(body.model);
+      if (body.model === 'hy-mt3-local') {
+        return Response.json({ error: { message: 'model not found' } }, { status: 404 });
+      }
+      return Response.json({ choices: [{ message: { content: '你好' } }] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await proxyApiKeyChatCompletions(createDeepSeekSettings(''), localProxyConfig, {
+      ...localBody(),
+      model: 'hy-mt3-local',
+    });
+
+    expect(result).toEqual({ choices: [{ message: { content: '你好' } }] });
+    expect(requestedModels).toEqual(['hy-mt3-local', 'hy-mt3-local:latest']);
+    expect(fetchMock.mock.calls.some(([input]) => String(input) === 'http://127.0.0.1:11434/api/tags')).toBe(true);
+  });
+
+  it('serializes concurrent local requests so a single Ollama instance is not overloaded', async () => {
+    let releaseFirst!: (response: Response) => void;
+    const fetchMock = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) => {
+      if (fetchMock.mock.calls.length === 1) {
+        return new Promise<Response>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      return Promise.resolve(Response.json({ choices: [{ message: { content: '第二个' } }] }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const first = proxyApiKeyChatCompletions(createDeepSeekSettings(''), localProxyConfig, localBody());
+    const second = proxyApiKeyChatCompletions(createDeepSeekSettings(''), localProxyConfig, localBody());
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    releaseFirst(Response.json({ choices: [{ message: { content: '第一个' } }] }));
+    await expect(first).resolves.toMatchObject({ choices: [{ message: { content: '第一个' } }] });
+    await expect(second).resolves.toMatchObject({ choices: [{ message: { content: '第二个' } }] });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});

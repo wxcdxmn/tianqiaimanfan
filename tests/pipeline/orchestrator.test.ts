@@ -885,4 +885,50 @@ describe('runPipeline', () => {
       'preload',
     ]);
   });
+
+  it('runs local Ollama translation and LaMa inpaint in parallel (waits for the slower one, not the sum)', async () => {
+    let releaseTranslate!: () => void;
+    let releaseInpaint!: () => void;
+    let translateStarted = false;
+    let inpaintStarted = false;
+
+    pipelineMocks.runTranslate.mockImplementationOnce(async () => {
+      translateStarted = true;
+      await new Promise<void>((resolve) => { releaseTranslate = resolve; });
+      return { regions: [translatedRegion], translationDebug: { llmFallbackUsed: false } };
+    });
+    pipelineMocks.runInpaint.mockImplementationOnce(async () => {
+      inpaintStarted = true;
+      await new Promise<void>((resolve) => { releaseInpaint = resolve; });
+      return { canvas: cleanedCanvas, actualProvider: 'wasm' };
+    });
+
+    const localConfig: PipelineConfig = {
+      ...baseConfig,
+      translator: 'llm',
+      llmProvider: 'custom',
+      llmBaseUrl: 'http://127.0.0.1:11434/v1',
+      llmModel: 'hy-mt3-local:latest',
+      llmOcrFilter: false,
+    };
+
+    const pending = runPipeline(createFile(), localConfig, () => {}, runtimeOptions);
+    await vi.waitFor(() => {
+      expect(translateStarted).toBe(true);
+      expect(inpaintStarted).toBe(true);
+    });
+
+    let settled = false;
+    pending.then(() => { settled = true; }, () => { settled = true; });
+
+    // 去字先完成也不能收尾：流水线要等仍在进行的本地翻译。
+    releaseInpaint();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).toBe(false);
+
+    releaseTranslate();
+    const output = await pending;
+    expect(output.detectedRegions).toEqual([translatedRegion]);
+    expect(settled).toBe(true);
+  });
 });

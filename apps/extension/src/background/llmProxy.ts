@@ -156,7 +156,13 @@ async function proxyLocalOllamaChatCompletions(
   body: LlmChatCompletionRequestBody,
 ): Promise<unknown> {
   const endpoint = resolveLlmChatCompletionsEndpoint(baseUrl);
-  const rootUrl = baseUrl.trim().replace(/\/v1\/chat\/completions.*$/i, '').replace(/\/+$/u, '');
+  // 统一还原到 Ollama 根地址：既支持 http://127.0.0.1:11434/v1，也支持完整的 /v1/chat/completions。
+  const rootUrl = baseUrl
+    .trim()
+    .replace(/\/+$/u, '')
+    .replace(/\/v1\/chat\/completions$/i, '')
+    .replace(/\/v1$/i, '')
+    .replace(/\/+$/u, '');
 
   const requestBody: LlmChatCompletionRequestBody = { ...body };
   requestBody.think = false;
