@@ -32,9 +32,11 @@ import {
 } from "./ocrPostFilter";
 import { OCR_POST_FILTER_RULE_ID } from "./ocrPostFilter/rule";
 import { MaskRefinementImageError, prepareTextMaskGray, refineTextMask, type PreparedTextMaskGray } from "./maskRefinement";
+import { makeCanvas } from "./maskRefinement/algorithms";
 import { prepareReadingPanels, sortRegionsForRender, type PreparedReadingPanels } from "./readingOrder";
 import { detectBubbles, matchRegionsToBubbles, type BubbleDetection } from "./bubbleDetect";
 import { filterSeamTruncatedRegions } from "./seamTruncation";
+import { filterOcrNoiseFragments } from "./ocrNoiseFragment";
 import {
   type ModelRuntime,
   type WorkerSessionHandle,
@@ -1141,6 +1143,18 @@ export async function runPipeline(
     });
     latestRegions = seamCheck.kept;
   }
+  // OCR 噪声碎片门禁：检测器会把噪点/拟声词残迹/水印识别成微型"文本区域"
+  //（「F」「RTE!」「SP.NE」等），翻译模型对它们只会复述或瞎编，渲染后满页
+  // 都是垃圾文字。命中碎片跳过翻译与去字，保留原文。
+  const noiseCheck = filterOcrNoiseFragments(latestRegions);
+  if (noiseCheck.filtered.length > 0) {
+    logPipelineStage(options.observer, config, 'pipeline.ocr', '跳过 OCR 噪声碎片区域', {
+      filteredCount: noiseCheck.filtered.length,
+      filteredRegionIds: noiseCheck.filtered.map((region) => region.id),
+      filteredSources: noiseCheck.filtered.slice(0, 20).map((region) => region.sourceText),
+    });
+    latestRegions = noiseCheck.kept;
+  }
   report(onProgress, "order", "文本顺序排序");
   try {
     const t0 = performance.now();
@@ -1259,7 +1273,14 @@ export async function runPipeline(
   const eraseTask = (async (): Promise<PipelineCanvas> => {
     throwIfCancelled(signal);
     if (!detectionMaskCanvas) {
-      throw new PipelineStageError("mask_refine", "\u906e\u7f69\u7ec6\u5316", "\u68c0\u6d4b\u9636\u6bb5\u672a\u63d0\u4f9b\u539f\u59cb mask\uff0c\u5df2\u7981\u7528\u6587\u672c\u6846\u906e\u7f69\u56de\u9000", buildArtifacts(), "runtime");
+      // 检测阶段未能产出原始 mask（例如整图 det 概率都低于阈值时
+      // buildBinaryMaskFromTensor 返回 null，但文本区域照常存在）。
+      // 之前直接整页失败（mask_refine 崩溃）；现在降级为全空 mask，
+      // 让 refineTextMask 对所有区域走「文字框兜底擦除」路径，页面照常翻译。
+      logPipelineStage(options.observer, config, "pipeline.inpaint", "检测遮罩缺失，降级为文字框擦除", {
+        regionCount: orderedRegions.length,
+      });
+      detectionMaskCanvas = makeCanvas(originalCanvas.width, originalCanvas.height, platform);
     }
 
     parallelEraseStatus = "mask_refine";
