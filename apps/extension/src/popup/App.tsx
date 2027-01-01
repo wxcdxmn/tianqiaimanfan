@@ -57,6 +57,7 @@ import {
   updateSiteControlState,
   type SiteControlState,
 } from './siteControlClient';
+import { startScreenshotTranslate } from './screenshotTranslateClient';
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './components/ui/accordion';
 import { Badge } from './components/ui/badge';
@@ -110,6 +111,16 @@ const IconTranslate = () => (
     <path d="M2 5h12" />
     <path d="m22 22-5-10-5 10" />
     <path d="M14 18h6" />
+  </svg>
+);
+
+const IconScreenshot = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+    <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+    <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+    <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+    <path d="M3 12h18" />
   </svg>
 );
 
@@ -404,6 +415,7 @@ export function App() {
   const apiKeyDirtyRef = useRef<Partial<Record<LlmProvider, boolean>>>({});
   const [siteState, setSiteState] = useState<SiteControlState | null>(null);
   const [siteBusy, setSiteBusy] = useState(false);
+  const [screenshotBusy, setScreenshotBusy] = useState(false);
 
   function getControlClient(): ExtensionControlClient {
     controlClientRef.current ??= createExtensionControlClient();
@@ -516,6 +528,27 @@ export function App() {
       });
     } finally {
       setSiteBusy(false);
+    }
+  }
+
+  async function handleStartScreenshotTranslate(): Promise<void> {
+    if (screenshotBusy) return;
+    setScreenshotBusy(true);
+    try {
+      const errorMessage = await startScreenshotTranslate();
+      if (errorMessage) {
+        setStatus({ kind: 'error', message: errorMessage });
+        setScreenshotBusy(false);
+        return;
+      }
+      // 截图浮层铺在网页上，弹窗让位并关闭。
+      window.close();
+    } catch (error) {
+      setStatus({
+        kind: 'error',
+        message: error instanceof Error ? error.message : String(error),
+      });
+      setScreenshotBusy(false);
     }
   }
 
@@ -1054,6 +1087,21 @@ export function App() {
                     )}
                   </div>
                 )}
+                {siteState?.supported ? (
+                  <div className="settings-stack">
+                    <Button
+                      variant="outline"
+                      type="button"
+                      className="w-full"
+                      disabled={loading || screenshotBusy || siteBusy}
+                      onClick={() => void handleStartScreenshotTranslate()}
+                    >
+                      <IconScreenshot />
+                      {screenshotBusy ? '正在启动截图…' : '截图翻译'}
+                    </Button>
+                    <p className="site-hint">在页面上框选区域，识别并翻译其中的文字（快捷键 Alt+Q）</p>
+                  </div>
+                ) : null}
               </section>
 
               <section className="panel">
