@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  GOMURAW_PAGE_ID_ATTR,
   collectGomurawPageTargets,
   createGomurawAdapter,
   isGomurawChapterPage,
@@ -75,24 +76,70 @@ describe('gomuraw adapter', () => {
       .toBe('https://iphotomg.com/series/chapter_33/page_0.jpg');
   });
 
-  it('discovers every chapter image in DOM order with stable page keys', () => {
-    const pages = collectGomurawPageTargets([
+  it('discovers every chapter image in DOM order and stamps a persistent identity per element', () => {
+    const images = [
       new FakeImage('https://iphotomg.com/series/chapter_33/page_0.jpg'),
       new FakeImage('https://iphotomg.com/series/chapter_33/page_1.jpg'),
-    ], pathname, pageUrl);
+    ];
+    const pages = collectGomurawPageTargets(images, pathname, pageUrl);
+    const id0 = images[0].getAttribute(GOMURAW_PAGE_ID_ATTR);
+    const id1 = images[1].getAttribute(GOMURAW_PAGE_ID_ATTR);
 
+    expect(id0).toBeTruthy();
+    expect(id1).toBeTruthy();
     expect(pages).toEqual([
       {
-        key: `${pathname}::0`,
+        key: `${pathname}::${id0}`,
         originalUrl: 'https://iphotomg.com/series/chapter_33/page_0.jpg',
         pageIndex: 0,
       },
       {
-        key: `${pathname}::1`,
+        key: `${pathname}::${id1}`,
         originalUrl: 'https://iphotomg.com/series/chapter_33/page_1.jpg',
         pageIndex: 1,
       },
     ]);
+  });
+
+  it('keeps page keys bound to the image element when the DOM order shifts (跨页错位回归)', () => {
+    const page0 = new FakeImage('https://iphotomg.com/series/chapter_33/page_0.jpg');
+    const page1 = new FakeImage('https://iphotomg.com/series/chapter_33/page_1.jpg');
+    const first = collectGomurawPageTargets([page0, page1], pathname, pageUrl);
+    const keyByUrl = (targets: ReturnType<typeof collectGomurawPageTargets>, url: string): string => {
+      const hit = targets.find((target) => target.originalUrl === url);
+      if (!hit) throw new Error(`missing target for ${url}`);
+      return hit.key;
+    };
+    const firstKey0 = keyByUrl(first, 'https://iphotomg.com/series/chapter_33/page_0.jpg');
+    const firstKey1 = keyByUrl(first, 'https://iphotomg.com/series/chapter_33/page_1.jpg');
+
+    // 懒加载在列表头部插入一张新图，原有图片整体后移一位
+    const preloaded = new FakeImage('https://iphotomg.com/series/chapter_33/page_preload.jpg');
+    const second = collectGomurawPageTargets([preloaded, page0, page1], pathname, pageUrl);
+
+    // key 跟着元素身份走，不跟随位置：原有两页的 key 保持不变
+    expect(keyByUrl(second, 'https://iphotomg.com/series/chapter_33/page_0.jpg')).toBe(firstKey0);
+    expect(keyByUrl(second, 'https://iphotomg.com/series/chapter_33/page_1.jpg')).toBe(firstKey1);
+    const secondKeyPreload = keyByUrl(second, 'https://iphotomg.com/series/chapter_33/page_preload.jpg');
+    expect(secondKeyPreload).not.toBe(firstKey0);
+    expect(secondKeyPreload).not.toBe(firstKey1);
+    // 新图占据位置 0，但它的 key 不得与旧位置 0 的 key 相同
+    expect(second[0].pageIndex).toBe(0);
+    expect(second[0].key).toBe(secondKeyPreload);
+  });
+
+  it('re-stamps cloned elements that carry a duplicated page id', () => {
+    const original = new FakeImage('https://iphotomg.com/series/chapter_33/page_0.jpg');
+    collectGomurawPageTargets([original], pathname, pageUrl);
+    const originalId = original.getAttribute(GOMURAW_PAGE_ID_ATTR)!;
+
+    const clone = new FakeImage('https://iphotomg.com/series/chapter_33/page_1.jpg');
+    clone.setAttribute(GOMURAW_PAGE_ID_ATTR, originalId);
+    const targets = collectGomurawPageTargets([original, clone], pathname, pageUrl);
+
+    expect(targets[0].key).toBe(`${pathname}::${originalId}`);
+    expect(targets[1].key).not.toBe(targets[0].key);
+    expect(clone.getAttribute(GOMURAW_PAGE_ID_ATTR)).not.toBe(originalId);
   });
 
   it('exposes complete chapter discovery and replaces an image without losing its source', async () => {
@@ -108,14 +155,25 @@ describe('gomuraw adapter', () => {
     if (discovery?.status !== 'complete') throw new Error('Expected complete discovery');
     expect(discovery.pages).toHaveLength(2);
 
-    adapter.applyImageByKey?.(`${pathname}::1`, 'blob:translated-page-1');
+    const page1Key = discovery.pages[1].key;
+    adapter.applyImageByKey?.(page1Key, 'blob:translated-page-1');
     expect(images[1].src).toBe('blob:translated-page-1');
+    // 即使 DOM 顺序被懒加载打乱，key 仍命中同一个元素（身份锚定回归）
+    const reordered = [images[0], images[1]].reverse();
+    (document.querySelectorAll as ReturnType<typeof vi.fn>).mockImplementation(() => reordered);
+    adapter.applyImageByKey?.(page1Key, 'blob:translated-page-1-v2');
+    expect(images[1].src).toBe('blob:translated-page-1-v2');
+    expect(images[0].src).toBe('https://iphotomg.com/series/chapter_33/page_0.jpg');
     await expect(adapter.discoverReadingPages?.()).resolves.toMatchObject({
       status: 'complete',
+      // 重排后按身份枚举：第 1 个目标仍是 page_1 的元素，但 originalUrl 顺序随之对调
       pages: [
-        expect.any(Object),
         expect.objectContaining({
+          key: page1Key,
           originalUrl: 'https://iphotomg.com/series/chapter_33/page_1.jpg',
+        }),
+        expect.objectContaining({
+          originalUrl: 'https://iphotomg.com/series/chapter_33/page_0.jpg',
         }),
       ],
     });
@@ -124,12 +182,10 @@ describe('gomuraw adapter', () => {
   it('resolves relative originals and skips empty or non-HTTP sources without shifting page keys', () => {
     const invalid = new FakeImage('data:image/png;base64,AAAA', 'javascript:alert(1)');
     invalid.currentSrc = 'blob:temporary';
+    const valid = new FakeImage('/chapter/page-2.jpg');
     expect(readGomurawOriginalUrl(new FakeImage(' ', '\t'), pageUrl)).toBeNull();
-    expect(collectGomurawPageTargets([
-      invalid,
-      new FakeImage('/chapter/page-2.jpg'),
-    ], pathname, pageUrl)).toEqual([{
-      key: `${pathname}::1`,
+    expect(collectGomurawPageTargets([invalid, valid], pathname, pageUrl)).toEqual([{
+      key: `${pathname}::${valid.getAttribute(GOMURAW_PAGE_ID_ATTR)}`,
       originalUrl: 'https://gomuraw.onl/chapter/page-2.jpg',
       pageIndex: 1,
     }]);
@@ -168,10 +224,11 @@ describe('gomuraw adapter', () => {
     const adapter = createGomurawAdapter();
     expect(adapter.findImages()).toEqual([]);
     expect(adapter.getVisiblePages?.().map((page) => page.pageIndex)).toEqual([0]);
+    const firstPageKey = adapter.getVisiblePages?.()[0].key;
     expect(adapter.getReadingContextKey?.()).toBe(`gomuraw.onl${pathname}`);
 
     vi.stubGlobal('location', { hostname: 'gomuraw.onl', pathname: '/manga/another/chapter-1', href: 'https://gomuraw.onl/manga/another/chapter-1' });
-    adapter.applyImageByKey?.(`${pathname}::0`, 'blob:stale-result');
+    adapter.applyImageByKey?.(firstPageKey, 'blob:stale-result');
     expect(images[0].src).toBe('https://iphotomg.com/0.jpg');
     vi.stubGlobal('location', { hostname: 'gomuraw.onl', pathname: '/', href: 'https://gomuraw.onl/' });
     expect(adapter.isReadingMode?.()).toBe(false);

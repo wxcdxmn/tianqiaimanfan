@@ -10,6 +10,7 @@ type GomurawImageCandidate = {
   currentSrc?: string;
   src: string;
   getAttribute(name: string): string | null;
+  setAttribute(name: string, value: string): void;
 };
 
 const chapterPagePattern = /^\/manga\/[^/]+\/chapter-[^/]+\/?$/u;
@@ -18,6 +19,14 @@ const maxChapterPages = 500;
 const originalSourceAttr = 'data-mt-original-src';
 const readingAnchorAttr = 'data-mt-gomuraw-reading-anchor';
 const imageAnchorAttr = 'data-mt-gomuraw-image-anchor';
+/**
+ * 方案 A（元素身份锚定）：每个章节图片首次枚举时打上持久身份标记。
+ * 页面 key 与该标记绑定，而不是与 DOM 位置索引绑定——长条漫懒加载
+ * 插入/移除 `.page-chapter` 节点导致 NodeList 顺序变化时，译文结果
+ * 仍然只回到翻译时的那张图上，不再出现「译文出现在另一页」。
+ */
+export const GOMURAW_PAGE_ID_ATTR = 'data-mt-gomuraw-page-id';
+let gomurawPageIdCounter = 0;
 
 export function isGomurawChapterPage(hostname: string, pathname: string): boolean {
   return /^(?:www\.)?gomuraw\.(?:onl|wiki|link)$/u.test(hostname)
@@ -53,17 +62,38 @@ export function readGomurawOriginalUrl(
   return null;
 }
 
+/**
+ * 取得（或首次打上）图片的持久身份标记。同一元素重复枚举返回同一 id；
+ * 站点克隆元素导致标记重复时，为后者重新生成 id，保证身份唯一。
+ */
+function ensureGomurawPageId(image: GomurawImageCandidate, usedIds: Set<string>): string {
+  const existing = image.getAttribute(GOMURAW_PAGE_ID_ATTR);
+  if (existing && !usedIds.has(existing)) {
+    usedIds.add(existing);
+    return existing;
+  }
+  gomurawPageIdCounter += 1;
+  const pageId = `p${Date.now().toString(36)}-${gomurawPageIdCounter}`;
+  image.setAttribute(GOMURAW_PAGE_ID_ATTR, pageId);
+  usedIds.add(pageId);
+  return pageId;
+}
+
 export function collectGomurawPageTargets(
   images: readonly GomurawImageCandidate[],
   pathname: string,
   baseUrl: string,
 ): ReadingPageTarget[] {
   const pages: ReadingPageTarget[] = [];
+  const usedIds = new Set<string>();
   for (const [pageIndex, image] of images.entries()) {
+    // 先固定元素身份再解析 URL：即使这张图暂时没有可用地址，
+    // 它的身份标记也已就位，之后懒加载出原图时 key 保持不变。
+    const pageId = ensureGomurawPageId(image, usedIds);
     const originalUrl = readGomurawOriginalUrl(image, baseUrl);
     if (!originalUrl) continue;
     pages.push({
-      key: `${pathname}::${pageIndex}`,
+      key: `${pathname}::${pageId}`,
       originalUrl,
       pageIndex,
     });
