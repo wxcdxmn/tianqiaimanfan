@@ -510,8 +510,25 @@ export function resolveLlmModel(settings: ExtensionSettings): string {
   return customModel;
 }
 
+/** 本地 Ollama 快捷预设：与 README「本地大模型翻译（Ollama）」章节保持一致。 */
+export const LOCAL_OLLAMA_PRESET = {
+  label: '本地 Ollama (Hy-MT3)',
+  baseUrl: 'http://127.0.0.1:11434/v1',
+  model: 'hy-mt3-local:latest',
+} as const;
+
+const LOCAL_LLM_BASE_URL_PATTERN = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?(?:\/|$)/i;
+
+/** 本机 Ollama 端点（127.0.0.1 / localhost / [::1]）：请求只到本机，无需 API Key。 */
+export function isLocalLlmBaseUrl(baseUrl: string): boolean {
+  return LOCAL_LLM_BASE_URL_PATTERN.test(baseUrl.trim());
+}
+
 export function requiresLlmApiKey(settings: ExtensionSettings): boolean {
   const profile = settings.llmProfiles[settings.llmProvider];
+  if (settings.llmProvider === 'custom' && isLocalLlmBaseUrl(profile.customBaseUrl)) {
+    return false;
+  }
   return (
     !(settings.llmProvider === 'gemini' && profile.authMode === 'gemini_app') &&
     !(settings.llmProvider === 'openai' && profile.authMode === 'openai_oauth')

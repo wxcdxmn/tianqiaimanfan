@@ -13,6 +13,8 @@ import {
   defaultExtensionSettings,
   geminiAppModelOptions,
   geminiApiModelOptions,
+  isLocalLlmBaseUrl,
+  LOCAL_OLLAMA_PRESET,
   llmBuiltInProviderDefinitions,
   llmProviderOptions,
   optimizedGeminiAppPromptTemplate,
@@ -590,6 +592,17 @@ export function App() {
     setApiKeyEditVersion((version) => version + 1);
   }
 
+  function applyLocalOllamaPreset(): void {
+    updateActiveLlmProfile(
+      {
+        customBaseUrl: LOCAL_OLLAMA_PRESET.baseUrl,
+        modelCustom: LOCAL_OLLAMA_PRESET.model,
+        useCustomModel: true,
+      },
+      { showSaveStatus: true },
+    );
+  }
+
   function updateTranslator(translator: ExtensionSettingsProjection['translator']): void {
     queueSaveStatus();
     setSettings((prev) => applyNanoBananaDebugLocks({
@@ -707,6 +720,8 @@ export function App() {
   }
 
   const currentProfile = settings.llmProfiles[settings.llmProvider];
+  const usesLocalLlmEndpoint =
+    settings.llmProvider === 'custom' && isLocalLlmBaseUrl(currentProfile.customBaseUrl);
   const usesNanoBanana = usesNanoBananaImagePipeline(settings);
   const usesGeminiApp = usesGeminiAppImagePipeline(settings);
   const usesGeminiApi = usesGeminiApiImagePipeline(settings);
@@ -1343,6 +1358,22 @@ export function App() {
                     </>
                   ) : settings.llmProvider === 'custom' ? (
                     <>
+                      <div className="field">
+                        <span className="field-label">快速预设</span>
+                        <div className="llm-preset-control">
+                          <Button
+                            variant="outline"
+                            type="button"
+                            onClick={applyLocalOllamaPreset}
+                            disabled={loading}
+                          >
+                            {LOCAL_OLLAMA_PRESET.label}
+                          </Button>
+                          <span className="llm-preset-hint">
+                            填入本机地址与模型，无需 API Key
+                          </span>
+                        </div>
+                      </div>
                       <Label className="field">
                         <span className="field-label">Base URL</span>
                         <Input
@@ -1373,13 +1404,22 @@ export function App() {
                           placeholder="例如：your-model-name"
                         />
                       </Label>
-                      <ApiKeyField
-                        key={`api-key-${settings.llmProvider}-${currentProfile.authMode}`}
-                        value={apiKeyValues[settings.llmProvider] ?? ''}
-                        onChange={updateActiveApiKey}
-                        disabled={loading || apiKeyValues[settings.llmProvider] === undefined}
-                        placeholder="sk-..."
-                      />
+                      {usesLocalLlmEndpoint ? (
+                        <div className="field">
+                          <span className="field-label">API Key</span>
+                          <span className="llm-local-hint">
+                            本地 Ollama 无需 API Key，可直接翻译（请先在本机启动 Ollama）。
+                          </span>
+                        </div>
+                      ) : (
+                        <ApiKeyField
+                          key={`api-key-${settings.llmProvider}-${currentProfile.authMode}`}
+                          value={apiKeyValues[settings.llmProvider] ?? ''}
+                          onChange={updateActiveApiKey}
+                          disabled={loading || apiKeyValues[settings.llmProvider] === undefined}
+                          placeholder="sk-..."
+                        />
+                      )}
                     </>
                   ) : (
                     <>

@@ -4,6 +4,8 @@ import {
   geminiAppModelOptions,
   geminiApiModelOptions,
   getGeminiAppModelLabel,
+  isLocalLlmBaseUrl,
+  LOCAL_OLLAMA_PRESET,
   llmBuiltInProviderDefinitions,
   llmProviderOptions,
   normalizeSettings,
@@ -706,5 +708,83 @@ describe("OCR engine settings", () => {
     expect(toPipelineConfig(small).ocrEngine).toBe("paddleocr_v6_medium");
     expect(medium.ocrEngine).toBe("paddleocr_v6_medium");
     expect(toPipelineConfig(medium).ocrEngine).toBe("paddleocr_v6_medium");
+  });
+});
+
+describe("local Ollama preset", () => {
+  it("fills the local endpoint and validates without an API key", () => {
+    const settings = normalizeSettings({
+      translator: "llm",
+      llmProvider: "custom",
+      llmProfiles: {
+        custom: {
+          customBaseUrl: LOCAL_OLLAMA_PRESET.baseUrl,
+          modelCustom: LOCAL_OLLAMA_PRESET.model,
+          useCustomModel: true,
+          apiKey: "",
+        },
+      },
+    });
+
+    expect(LOCAL_OLLAMA_PRESET).toEqual({
+      label: "本地 Ollama (Hy-MT3)",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "hy-mt3-local:latest",
+    });
+    expect(settings.llmProfiles.custom).toMatchObject({
+      customBaseUrl: "http://127.0.0.1:11434/v1",
+      modelCustom: "hy-mt3-local:latest",
+      useCustomModel: true,
+      apiKey: "",
+    });
+    expect(requiresLlmApiKey(settings)).toBe(false);
+    expect(validateSettings(settings)).toBeNull();
+    expect(toPipelineConfig(settings)).toMatchObject({
+      translator: "llm",
+      llmProvider: "custom",
+      llmBaseUrl: "http://127.0.0.1:11434/v1",
+      llmModel: "hy-mt3-local:latest",
+      llmUseCustomModel: true,
+    });
+  });
+
+  it.each([
+    "http://127.0.0.1:11434/v1",
+    "http://localhost:11434/v1",
+    "http://[::1]:11434/v1",
+  ])("treats %s as a keyless local endpoint", (baseUrl) => {
+    expect(isLocalLlmBaseUrl(baseUrl)).toBe(true);
+    const settings = normalizeSettings({
+      translator: "llm",
+      llmProvider: "custom",
+      llmProfiles: { custom: { customBaseUrl: baseUrl, modelCustom: "hy-mt3-local:latest" } },
+    });
+    expect(requiresLlmApiKey(settings)).toBe(false);
+    expect(validateSettings(settings)).toBeNull();
+  });
+
+  it.each([
+    "https://api.example.com/v1",
+    "http://localhost.example.com/v1",
+    "http://127.0.0.2:11434/v1",
+  ])("still requires an API key for non-local endpoint %s", (baseUrl) => {
+    expect(isLocalLlmBaseUrl(baseUrl)).toBe(false);
+    const settings = normalizeSettings({
+      translator: "llm",
+      llmProvider: "custom",
+      llmProfiles: { custom: { customBaseUrl: baseUrl, modelCustom: "some-model", apiKey: "" } },
+    });
+    expect(requiresLlmApiKey(settings)).toBe(true);
+    expect(validateSettings(settings)).toBe("LLM 模式需要填写 API Key");
+  });
+
+  it("keeps requiring a Base URL for custom providers", () => {
+    const settings = normalizeSettings({
+      translator: "llm",
+      llmProvider: "custom",
+      llmProfiles: { custom: { customBaseUrl: "", modelCustom: "model", apiKey: "" } },
+    });
+    expect(requiresLlmApiKey(settings)).toBe(true);
+    expect(validateSettings(settings)).toBe("自定义提供商 Base URL 不能为空");
   });
 });
