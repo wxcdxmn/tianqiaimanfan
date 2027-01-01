@@ -36,6 +36,19 @@ export type LlmChatCompletionRequestBody = {
   reasoning_effort?: Exclude<LlmThinkingLevel, 'on' | 'off'> | 'none';
   reasoning_split?: boolean;
   thinking?: { type: 'disabled' | 'enabled' | 'adaptive' };
+  /**
+   * 本地 Ollama / Hy-MT3 等 OpenAI 兼容但采样参数不同的端点所需的透传字段。
+   * 通用云厂商路径不会使用这些字段；只有本地本地端点分支会填充它们。
+   */
+  temperature?: number;
+  top_p?: number;
+  top_k?: number;
+  max_tokens?: number;
+  frequency_penalty?: number;
+  presence_penalty?: number;
+  think?: boolean;
+  keep_alive?: string;
+  options?: Record<string, unknown>;
 };
 
 export type LlmChatCompletionsProxyConfig = {

@@ -20,6 +20,10 @@ import {
   type ChatCompletionResponse,
   type TextTranslationTransport,
 } from './transport';
+import {
+  llmLocalTranslate,
+  shouldUseLocalOllamaTranslation,
+} from './llmLocal';
 
 /**
  * GLM 免费 flash 档控制台标称 1 并发，但串行化会让整章翻译变成 N × 单图耗时，
@@ -723,6 +727,31 @@ export async function llmTranslateRegions(
   options: LlmTranslateRegionsOptions,
 ): Promise<LlmRegionBatchResult> {
   const { model, from, to, regions } = options;
+
+  // 本地 Ollama / Hy-MT3：走原生单轮模板分支（无 system、无 json_object、专属采样）。
+  // 通用云厂商路径保持既有行为不变。
+  if (shouldUseLocalOllamaTranslation(options.baseUrl)) {
+    const localResult = await llmLocalTranslate({
+      provider: options.provider,
+      authMode: options.authMode,
+      baseUrl: options.baseUrl,
+      model,
+      useCustomModel: options.useCustomModel,
+      from,
+      to,
+      regions,
+      translationContext: options.translationContext,
+      diagnosticRunId: options.diagnosticRunId,
+      observer: options.observer,
+      signal: options.signal,
+      transport: options.transport,
+    });
+    return {
+      byId: localResult.byId,
+      rawContent: localResult.rawContent,
+    };
+  }
+
   const payload = regions.map((region) => ({
     id: region.id,
     direction: region.direction,

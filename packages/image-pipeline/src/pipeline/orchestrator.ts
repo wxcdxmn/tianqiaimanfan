@@ -1088,7 +1088,8 @@ export async function runPipeline(
     }
   }
 
-  if (config.llmOcrFilter && config.translator === 'llm' && latestRegions.length > 0) {
+  const isLocalOllama = /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\b/i.test(String(config.llmBaseUrl ?? ''));
+  if (config.llmOcrFilter && config.translator === 'llm' && !isLocalOllama && latestRegions.length > 0) {
     throwIfCancelled(signal);
     report(onProgress, 'llm_ocr_filter', '大模型误识别过滤');
     const t0 = performance.now();
