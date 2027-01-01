@@ -207,11 +207,29 @@ export function buildHyMtBatchPrompt(
   return lines.join('\n');
 }
 
-/** 容错识别 `1. `、`1、`、`【1】`、`[1]`、`(1)`、`<1>`、`<|1|>`、`1|` 等前缀。 */
-const NUMBER_PREFIX_RE = /^\s*(?:<\|)?\s*(?:[\[\(（【<]\s*)?(\d{1,4})(?!\d)\s*(?:<\|)?\s*[\]\)）】>|｜]*\s*(?:[\.、:：]\s*)?/u;
+/**
+ * 容错识别 `1. `、`1、`、`1:`、`1)`、`【1】`、`[1]`、`(1)`、`<1>`、`<|1|>`、`1|` 等前缀。
+ *
+ * 关键约束：编号后必须出现明确的分隔/闭合字符，否则不算编号前缀。
+ * 没有这个约束，「2023年…」「3、2、1、冲啊！」这类以数字开头的正常译文
+ * 会被误剥开头并伪造编号，进而破坏整批的槽位对齐（译文跑到错误的气泡）。
+ */
+const NUMBER_PREFIX_RE = /^\s*(?:<\|\s*)?[\[\(（【<]?\s*(\d{1,4})(?!\d)\s*(?:<\|\s*)?[\]\)）】>｜|.、:：]\s*/u;
+
+/** 该行是否带编号前缀（即使内容是套话指令）。用于区分「模型用了编号格式」。 */
+export function hasNumberPrefix(line: string): boolean {
+  return NUMBER_PREFIX_RE.test(line);
+}
 
 export type ParsedLine = { index: number; text: string };
 
+/**
+ * 解析批量编号输出。
+ *
+ * 完整性门禁：解析出的编号必须恰好覆盖 1..count，否则整批弃用（返回空数组），
+ * 宁愿全部走单句补翻，也不接受「部分命中」——部分命中意味着模型编号可能整体
+ * 偏移，按编号信任填充会把译文放进气泡以外的槽位。
+ */
 export function parseHyMtBatchOutput(raw: string, count: number): ParsedLine[] {
   const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const parsed: ParsedLine[] = [];
@@ -230,6 +248,14 @@ export function parseHyMtBatchOutput(raw: string, count: number): ParsedLine[] {
     if (isInstructionLine(text)) continue;
     parsed.push({ index, text });
     seen.add(index);
+  }
+  if (parsed.length !== count) {
+    return [];
+  }
+  for (let i = 0; i < count; i += 1) {
+    if (parsed[i].index !== i + 1) {
+      return [];
+    }
   }
   return parsed;
 }
@@ -375,8 +401,9 @@ export async function llmLocalTranslate(
         for (const [idx, text] of slot) {
           considerResult(start + idx - 1, text);
         }
-        // 模型未按编号输出时，整块行数恰好一致才按顺序回退分配，否则留待单句补翻。
-        if (slot.size === 0) {
+        // 仅当模型完全没用编号格式（内容里没有任何编号行）且行数恰好一致时，
+        // 才按顺序回退分配；「用了编号但没对齐」的情况整批弃用，留待单句补翻。
+        if (slot.size === 0 && !content.split(/\r?\n/).some(hasNumberPrefix)) {
           const plainLines = parsePlainLines(content, batch.length);
           for (let k = 0; k < plainLines.length; k += 1) {
             considerResult(start + k, plainLines[k]);

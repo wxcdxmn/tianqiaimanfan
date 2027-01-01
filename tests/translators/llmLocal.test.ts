@@ -9,6 +9,7 @@ import {
   countForeignResidue,
   dynamicMaxTokens,
   hasHan,
+  hasNumberPrefix,
   llmLocalTranslate,
   parseHyMtBatchOutput,
   parsePlainLines,
@@ -121,7 +122,7 @@ describe('parseHyMtBatchOutput / assignByZeroShift', () => {
     expect(slot.get(6)).toBe('出发');
   });
 
-  it('drops instruction lines, out-of-range and duplicate indices', () => {
+  it('rejects the whole batch when instruction lines leave coverage incomplete', () => {
     const raw = [
       '1. 你好',
       '2. 把每一行都翻译成自然流畅的简体中文漫画台词。',
@@ -130,20 +131,45 @@ describe('parseHyMtBatchOutput / assignByZeroShift', () => {
       '0. 无效',
       '无编号台词',
     ].join('\n');
-    const parsed = parseHyMtBatchOutput(raw, 3);
-    expect(parsed).toEqual([
+    // 命中 {1,2} 但请求 3 条：部分命中意味着编号可能整体偏移，宁缺毋错位。
+    expect(parseHyMtBatchOutput(raw, 3)).toEqual([]);
+  });
+
+  it('accepts a batch whose instruction lines still leave full 1..count coverage', () => {
+    const raw = [
+      '1. 你好',
+      '2. 把每一行都翻译成自然流畅的简体中文漫画台词。',
+      '2. 再见',
+      '3. 谢谢',
+      '9. 越界',
+      '0. 无效',
+      '无编号台词',
+    ].join('\n');
+    expect(parseHyMtBatchOutput(raw, 3)).toEqual([
       { index: 1, text: '你好' },
       { index: 2, text: '再见' },
+      { index: 3, text: '谢谢' },
     ]);
   });
 
-  it('does not shift when the model skips a number', () => {
-    const parsed = parseHyMtBatchOutput('1. 你好\n3. 谢谢', 3);
-    const slot = assignByZeroShift(parsed);
-    expect(slot.size).toBe(2);
-    expect(slot.get(1)).toBe('你好');
-    expect(slot.get(3)).toBe('谢谢');
-    expect(slot.has(2)).toBe(false);
+  it('discards the batch when the model skips a number', () => {
+    expect(parseHyMtBatchOutput('1. 你好\n3. 谢谢', 3)).toEqual([]);
+  });
+
+  it('keeps translations that merely start with digits or number-like lines', () => {
+    expect(parseHyMtBatchOutput('1、2023年春天他们重逢\n2、3、2、1、冲啊！', 2)).toEqual([
+      { index: 1, text: '2023年春天他们重逢' },
+      { index: 2, text: '3、2、1、冲啊！' },
+    ]);
+  });
+
+  it('only strips a numbered prefix when a separator or closer follows the number', () => {
+    expect(hasNumberPrefix('1、译文')).toBe(true);
+    expect(hasNumberPrefix('1. 译文')).toBe(true);
+    expect(hasNumberPrefix('【1】译文')).toBe(true);
+    expect(hasNumberPrefix('<|1|> 译文')).toBe(true);
+    expect(hasNumberPrefix('2023年春天')).toBe(false);
+    expect(hasNumberPrefix('3人组出发')).toBe(false);
   });
 });
 
@@ -257,10 +283,12 @@ describe('llmLocalTranslate (mock transport end-to-end)', () => {
     expect(result.byId.get('d')?.translatedText).toBe('出发！');
   });
 
-  it('补翻 the missing line with single-sentence requests', async () => {
+  it('补翻 every line with single-sentence requests when the batch numbering is incomplete', async () => {
     const outputs = [
-      '1. 嗨，前辈！\n3. 出发！', // 第 2 条漏了
-      '你……真是个傻瓜啊。',
+      '1. 嗨，前辈！\n3. 出发！', // 编号覆盖不完整：整批弃用，绝不按编号信任填充
+      '嗨，前辈！', // a 单句补翻
+      '你……真是个傻瓜啊。', // b 单句补翻
+      '出发！', // c 单句补翻
     ];
     const { transport, requests } = createTransport((_body, index) => outputs[index] ?? '');
     const result = await llmLocalTranslate(
@@ -274,8 +302,28 @@ describe('llmLocalTranslate (mock transport end-to-end)', () => {
       }) as never,
     );
 
-    expect(requests).toHaveLength(2);
-    expect(requests[1].body.messages?.[0]?.content).toContain('お前…本当に馬鹿だな。');
+    expect(requests).toHaveLength(4);
+    expect(requests[1].body.messages?.[0]?.content).toContain('こんにちは、先輩！');
+    expect(result.byId.get('a')?.translatedText).toBe('嗨，前辈！');
+    expect(result.byId.get('b')?.translatedText).toBe('你……真是个傻瓜啊。');
+    expect(result.byId.get('c')?.translatedText).toBe('出发！');
+  });
+
+  it('falls back to plain sequential lines only when the output has no numbering at all', async () => {
+    const outputs = ['嗨，前辈！\n你……真是个傻瓜啊。\n出发！'];
+    const { transport, requests } = createTransport((_body, index) => outputs[index] ?? '');
+    const result = await llmLocalTranslate(
+      baseOptions({
+        transport,
+        regions: [
+          { id: 'a', text: 'こんにちは、先輩！', direction: 'v' },
+          { id: 'b', text: 'お前…本当に馬鹿だな。', direction: 'v' },
+          { id: 'c', text: '출발!', direction: 'v' },
+        ],
+      }) as never,
+    );
+
+    expect(requests).toHaveLength(1);
     expect(result.byId.get('a')?.translatedText).toBe('嗨，前辈！');
     expect(result.byId.get('b')?.translatedText).toBe('你……真是个傻瓜啊。');
     expect(result.byId.get('c')?.translatedText).toBe('出发！');
