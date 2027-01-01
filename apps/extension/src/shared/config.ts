@@ -198,6 +198,17 @@ export const translationServiceOptions: ReadonlyArray<{
   { value: 'llm', label: '大模型' },
 ];
 
+/** 「服务」下拉里的本地 Ollama 一键选项：选中即自动写入 translator/llmProvider/地址/模型。 */
+export const LOCAL_OLLAMA_SERVICE_VALUE = 'local_ollama' as const;
+
+export const translationServiceSelectOptions: ReadonlyArray<{
+  value: ExtensionSettings['translator'] | typeof LOCAL_OLLAMA_SERVICE_VALUE;
+  label: string;
+}> = [
+  ...translationServiceOptions,
+  { value: LOCAL_OLLAMA_SERVICE_VALUE, label: '本地 Ollama (Hy-MT3)' },
+];
+
 export function buildGeminiImagePrompt(
   settings: Pick<ExtensionSettings, 'geminiAppPromptTemplate' | 'targetLang'>,
 ): string {
@@ -522,6 +533,29 @@ const LOCAL_LLM_BASE_URL_PATTERN = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\
 /** 本机 Ollama 端点（127.0.0.1 / localhost / [::1]）：请求只到本机，无需 API Key。 */
 export function isLocalLlmBaseUrl(baseUrl: string): boolean {
   return LOCAL_LLM_BASE_URL_PATTERN.test(baseUrl.trim());
+}
+
+/** 当前设置是否就是「本地 Ollama 服务」：用于「服务」下拉复选该选项并显示已配置提示。 */
+export function isLocalOllamaServiceSelected(settings: {
+  translator: ExtensionSettings['translator'];
+  llmProvider: LlmProvider;
+  llmProfiles: Record<LlmProvider, Pick<LlmProviderProfile, 'customBaseUrl'>>;
+}): boolean {
+  return settings.translator === 'llm'
+    && settings.llmProvider === 'custom'
+    && isLocalLlmBaseUrl(settings.llmProfiles.custom.customBaseUrl);
+}
+
+/** 本地 Ollama 预设写入 custom 档案的字段（与 LOCAL_OLLAMA_PRESET 保持同源）。 */
+export function localOllamaProfilePatch(): Pick<
+  LlmProviderProfile,
+  'customBaseUrl' | 'modelCustom' | 'useCustomModel'
+> {
+  return {
+    customBaseUrl: LOCAL_OLLAMA_PRESET.baseUrl,
+    modelCustom: LOCAL_OLLAMA_PRESET.model,
+    useCustomModel: true,
+  };
 }
 
 export function requiresLlmApiKey(settings: ExtensionSettings): boolean {

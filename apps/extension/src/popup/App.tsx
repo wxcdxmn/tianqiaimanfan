@@ -14,11 +14,14 @@ import {
   geminiAppModelOptions,
   geminiApiModelOptions,
   isLocalLlmBaseUrl,
+  isLocalOllamaServiceSelected,
   LOCAL_OLLAMA_PRESET,
+  LOCAL_OLLAMA_SERVICE_VALUE,
   llmBuiltInProviderDefinitions,
   llmProviderOptions,
+  localOllamaProfilePatch,
   optimizedGeminiAppPromptTemplate,
-  translationServiceOptions,
+  translationServiceSelectOptions,
   usesGeminiApiImagePipeline,
   usesGeminiAppImagePipeline,
   usesNanoBananaImagePipeline,
@@ -593,14 +596,25 @@ export function App() {
   }
 
   function applyLocalOllamaPreset(): void {
-    updateActiveLlmProfile(
-      {
-        customBaseUrl: LOCAL_OLLAMA_PRESET.baseUrl,
-        modelCustom: LOCAL_OLLAMA_PRESET.model,
-        useCustomModel: true,
+    updateActiveLlmProfile(localOllamaProfilePatch(), { showSaveStatus: true });
+  }
+
+  /** 「服务」里选中「本地 Ollama (Hy-MT3)」：一次写入服务、提供商、地址与模型，无需再手动配置。 */
+  function applyLocalOllamaService(): void {
+    queueSaveStatus({ showSaveStatus: true });
+    setSettings((prev) => applyNanoBananaDebugLocks({
+      ...prev,
+      translator: 'llm',
+      llmProvider: 'custom',
+      llmProfiles: {
+        ...prev.llmProfiles,
+        custom: {
+          ...prev.llmProfiles.custom,
+          ...localOllamaProfilePatch(),
+        },
       },
-      { showSaveStatus: true },
-    );
+      showStageTimingDetails: false,
+    }));
   }
 
   function updateTranslator(translator: ExtensionSettingsProjection['translator']): void {
@@ -1107,11 +1121,15 @@ export function App() {
                     <Label className="field-label">服务</Label>
                     <SelectControl
                       ariaLabel="翻译服务"
-                      options={translationServiceOptions}
-                      value={settings.translator}
-                      onChange={(value) =>
-                        updateTranslator(value as ExtensionSettingsProjection['translator'])
-                      }
+                      options={translationServiceSelectOptions}
+                      value={isLocalOllamaServiceSelected(settings) ? LOCAL_OLLAMA_SERVICE_VALUE : settings.translator}
+                      onChange={(value) => {
+                        if (value === LOCAL_OLLAMA_SERVICE_VALUE) {
+                          applyLocalOllamaService();
+                          return;
+                        }
+                        updateTranslator(value as ExtensionSettingsProjection['translator']);
+                      }}
                       disabled={loading}
                     />
                   </div>
@@ -1238,6 +1256,13 @@ export function App() {
                     <IconLLM />
                     大模型配置
                   </div>
+                  {isLocalOllamaServiceSelected(settings) ? (
+                    <div className="field">
+                      <span className="llm-local-hint">
+                        已自动配置本地 Ollama：{LOCAL_OLLAMA_PRESET.baseUrl} · {LOCAL_OLLAMA_PRESET.model}，无需 API Key；请先在本机启动 Ollama（脚本见 README）。
+                      </span>
+                    </div>
+                  ) : null}
                   <div className="field">
                     <Label className="field-label">LLM 提供商</Label>
                     <SelectControl

@@ -5,7 +5,10 @@ import {
   geminiApiModelOptions,
   getGeminiAppModelLabel,
   isLocalLlmBaseUrl,
+  isLocalOllamaServiceSelected,
   LOCAL_OLLAMA_PRESET,
+  LOCAL_OLLAMA_SERVICE_VALUE,
+  localOllamaProfilePatch,
   llmBuiltInProviderDefinitions,
   llmProviderOptions,
   normalizeSettings,
@@ -14,6 +17,7 @@ import {
   resolveGeminiApiImageModel,
   resolveLlmBaseUrl,
   toPipelineConfig,
+  translationServiceSelectOptions,
   usesGeminiApiImagePipeline,
   usesGeminiAppImagePipeline,
   usesNanoBananaImagePipeline,
@@ -786,5 +790,50 @@ describe("local Ollama preset", () => {
     });
     expect(requiresLlmApiKey(settings)).toBe(true);
     expect(validateSettings(settings)).toBe("自定义提供商 Base URL 不能为空");
+  });
+});
+
+describe("local Ollama service option", () => {
+  it("exposes a one-click local Ollama entry in the service dropdown", () => {
+    expect(translationServiceSelectOptions).toContainEqual({
+      value: LOCAL_OLLAMA_SERVICE_VALUE,
+      label: "本地 Ollama (Hy-MT3)",
+    });
+    expect(translationServiceSelectOptions.map((option) => option.value)).toContain("llm");
+  });
+
+  it("detects when the local Ollama service is active", () => {
+    const base = normalizeSettings({ translator: "llm", llmProvider: "custom" });
+    expect(isLocalOllamaServiceSelected(base)).toBe(false);
+    const local = normalizeSettings({
+      translator: "llm",
+      llmProvider: "custom",
+      llmProfiles: {
+        custom: {
+          customBaseUrl: LOCAL_OLLAMA_PRESET.baseUrl,
+          modelCustom: LOCAL_OLLAMA_PRESET.model,
+        },
+      },
+    });
+    expect(isLocalOllamaServiceSelected(local)).toBe(true);
+    expect(isLocalOllamaServiceSelected({ ...local, translator: "google_web" })).toBe(false);
+    expect(isLocalOllamaServiceSelected({ ...local, llmProvider: "deepseek" })).toBe(false);
+  });
+
+  it("fills base URL, model and provider flag from the preset patch", () => {
+    expect(localOllamaProfilePatch()).toEqual({
+      customBaseUrl: "http://127.0.0.1:11434/v1",
+      modelCustom: "hy-mt3-local:latest",
+      useCustomModel: true,
+    });
+    const applied = normalizeSettings({
+      translator: "llm",
+      llmProvider: "custom",
+      llmProfiles: { custom: localOllamaProfilePatch() },
+    });
+    expect(isLocalOllamaServiceSelected(applied)).toBe(true);
+    expect(requiresLlmApiKey(applied)).toBe(false);
+    expect(validateSettings(applied)).toBeNull();
+    expect(resolveLlmBaseUrl(applied)).toBe("http://127.0.0.1:11434/v1");
   });
 });

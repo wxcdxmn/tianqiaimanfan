@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -17,8 +17,13 @@ const extensionPackage = JSON.parse(
 
 export function removeUndeclaredDistModelAssets(extensionDist: string): void {
   const modelsDir = resolve(extensionDist, 'models');
+  const manifestPath = resolve(modelsDir, 'models.json');
+  if (!existsSync(manifestPath)) {
+    console.warn(`[extension-release-assets] 未找到 ${manifestPath}，跳过未声明模型清理`);
+    return;
+  }
   const manifest = JSON.parse(
-    readFileSync(resolve(modelsDir, 'models.json'), 'utf8'),
+    readFileSync(manifestPath, 'utf8'),
   ) as {
     models?: Record<string, { url?: string; dictUrl?: string }>;
   };
