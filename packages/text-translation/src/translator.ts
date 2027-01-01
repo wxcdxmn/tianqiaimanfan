@@ -16,6 +16,7 @@ import {
   llmTranslate,
   llmTranslateRegions,
 } from './translators/llm';
+import { llmLocalTranslate, shouldUseLocalOllamaTranslation } from './translators/llmLocal';
 import { resolveSourceLanguage } from './detectLanguage';
 import { matchLocalPhrase } from './translators/localPhrases';
 
@@ -660,6 +661,32 @@ async function translateOne(
   }
 
   assertTextTranslationProvider(config);
+
+  // 本地 Ollama 兜底：同样走单轮模板通道。通用 llmTranslate 的 system prompt
+  // 对 Hy-MT3 这类专用翻译模型是强干扰（实测会直接复述水印/原文），兜底路径
+  // 之前绕过了本地分支，是诊断日志里「漫画18fx.com 原样回吐」的来源。
+  if (shouldUseLocalOllamaTranslation(config.llmBaseUrl ?? '')) {
+    const localResult = await llmLocalTranslate({
+      provider: config.llmProvider,
+      authMode: config.llmAuthMode,
+      baseUrl: config.llmBaseUrl,
+      model: config.llmModel,
+      useCustomModel: config.llmUseCustomModel === true,
+      from: config.sourceLang,
+      to: config.targetLang,
+      regions: [{ id: '__single__', text, direction: 'h' }],
+      translationContext: config.translationContext,
+      diagnosticRunId: config.diagnosticRunId,
+      observer: options.observer,
+      signal: options.signal,
+      transport: options.transport,
+    });
+    const hit = localResult.byId.get('__single__');
+    if (hit?.translatedText) {
+      return hit.translatedText;
+    }
+    throw new Error('本地模型单句兜底翻译失败');
+  }
 
   return llmTranslate({
     provider: config.llmProvider,

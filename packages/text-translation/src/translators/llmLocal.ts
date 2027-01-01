@@ -305,19 +305,58 @@ async function callLlmOnce(
   if (!options.transport) {
     throw new Error('未配置文本翻译 transport');
   }
-  const response: ChatCompletionResponse = await options.transport.requestChatCompletion({
-    body,
-    proxyConfig: {
-      provider: options.provider,
-      authMode: options.authMode,
-      baseUrl: options.baseUrl,
-      useCustomModel: options.useCustomModel === true,
-    },
-    diagnosticRunId: options.diagnosticRunId,
-    signal: options.signal,
-  });
-  const content = response.choices?.[0]?.message?.content;
-  return typeof content === 'string' ? content.trim() : '';
+  const requestPrompt = body.messages[0]?.role === 'user' ? body.messages[0].content : '';
+  const requestBytes = JSON.stringify(body).length;
+  try {
+    const response: ChatCompletionResponse = await options.transport.requestChatCompletion({
+      body,
+      proxyConfig: {
+        provider: options.provider,
+        authMode: options.authMode,
+        baseUrl: options.baseUrl,
+        useCustomModel: options.useCustomModel === true,
+      },
+      diagnosticRunId: options.diagnosticRunId,
+      signal: options.signal,
+    });
+    const content = typeof response.choices?.[0]?.message?.content === 'string'
+      ? response.choices[0].message.content.trim()
+      : '';
+    options.observer?.emit({
+      runId: options.diagnosticRunId,
+      level: content ? 'info' : 'warn',
+      category: 'llm.api',
+      source: { context: 'worker', module: 'text-translation/llmLocal.ts' },
+      message: content ? '本地模型翻译请求完成' : '本地模型翻译响应为空',
+      data: {
+        provider: options.provider,
+        model: body.model,
+        endpoint: options.baseUrl,
+        requestBytes,
+        requestPromptExcerpt: requestPrompt.slice(0, 400),
+        responseExcerpt: content.slice(0, 400),
+        responseBytes: content.length,
+      },
+    });
+    return content;
+  } catch (error) {
+    options.observer?.emit({
+      runId: options.diagnosticRunId,
+      level: 'warn',
+      category: 'llm.api',
+      source: { context: 'worker', module: 'text-translation/llmLocal.ts' },
+      message: '本地模型翻译请求失败',
+      data: {
+        provider: options.provider,
+        model: body.model,
+        endpoint: options.baseUrl,
+        requestBytes,
+        requestPromptExcerpt: requestPrompt.slice(0, 400),
+        error: error instanceof Error ? error.message : String(error),
+      },
+    });
+    throw error;
+  }
 }
 
 export function dynamicMaxTokens(charCount: number, batch: boolean): number {
@@ -325,6 +364,18 @@ export function dynamicMaxTokens(charCount: number, batch: boolean): number {
     return Math.min(1400, Math.max(220, charCount * 3 + 96));
   }
   return Math.min(600, Math.max(128, charCount * 3 + 64));
+}
+
+/** 单句回复的规范化：模型偶尔在单句译文前复述编号（「1. 译文」），此时按编号行剥壳，否则原样。 */
+function normalizeSingleReply(content: string): string {
+  const lines = content.split(/\r?\n/);
+  if (lines.some(hasNumberPrefix)) {
+    const parsed = parseHyMtBatchOutput(content, 1);
+    if (parsed.length === 1 && parsed[0].index === 1 && parsed[0].text) {
+      return parsed[0].text;
+    }
+  }
+  return content.trim();
 }
 
 export async function llmLocalTranslate(
@@ -349,8 +400,12 @@ export async function llmLocalTranslate(
     return { byId, rawContent: '' };
   }
 
-  const isHyMt = /hy-mt|hymt/i.test(model);
-  const batchSize = isHyMt ? 4 : 6;
+  // 关键决策（2027-01-01）：停用批量模式，全部单句请求。
+  // 原因：本地小模型批量输出存在「编号完整但内容放错槽位」的错乱——
+  // 编号门禁与残留检查都检测不出这种错位，而干净错位译文会被择优逻辑
+  // 直接锁定（done=true），单句补翻也不会再纠正，表现为译文串到别的气泡。
+  // 单句一问一答在结构上不可能错位，代价是请求数变多（正确性优先）。
+  const batchSize = 1;
   const bestText = new Array(todo.length).fill('');
   const bestResidue = new Array(todo.length).fill(Number.MAX_SAFE_INTEGER);
   const done = new Array(todo.length).fill(false);
@@ -404,7 +459,7 @@ export async function llmLocalTranslate(
       const content = await callLlmOnce(options, body);
       rawContents.push(content);
       if (batch.length === 1) {
-        considerResult(start, content);
+        considerResult(start, normalizeSingleReply(content));
       } else {
         const parsed = parseHyMtBatchOutput(content, batch.length);
         const slot = assignByZeroShift(parsed);
@@ -446,7 +501,7 @@ export async function llmLocalTranslate(
           makeBody(prompt, todo[i].text.length, false),
         );
         rawContents.push(content);
-        considerResult(i, content);
+        considerResult(i, normalizeSingleReply(content));
       } catch (error) {
         if (options.signal?.aborted) throw error;
       }

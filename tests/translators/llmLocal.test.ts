@@ -265,10 +265,9 @@ describe('llmLocalTranslate (mock transport end-to-end)', () => {
     expect(result.byId.get('r1')?.translatedText).toBe('你好，前辈！今天也一起回去吧？');
   });
 
-  it('maps numbered batch results back to the correct ids', async () => {
-    const { transport, requests } = createTransport(() =>
-      '1. 嗨，前辈！\n2. 你……真是个傻瓜啊。\n3. 这是怎么回事？\n4. 出发！',
-    );
+  it('translates each region with its own single-sentence request and maps results by id', async () => {
+    const outputs = ['嗨，前辈！', '你……真是个傻瓜啊。', '这是怎么回事？', '出发！'];
+    const { transport, requests } = createTransport((_body, index) => outputs[index] ?? '');
     const result = await llmLocalTranslate(
       baseOptions({
         transport,
@@ -281,56 +280,71 @@ describe('llmLocalTranslate (mock transport end-to-end)', () => {
       }) as never,
     );
 
-    expect(requests).toHaveLength(1);
+    expect(requests).toHaveLength(4);
+    expect(requests[0].body.messages?.[0]?.content).toContain('こんにちは、先輩！');
+    expect(requests[1].body.messages?.[0]?.content).toContain('お前…本当に馬鹿だな。');
+    expect(requests[2].body.messages?.[0]?.content).toContain('이게 무슨 일이야?');
+    expect(requests[3].body.messages?.[0]?.content).toContain('출발!');
     expect(result.byId.get('a')?.translatedText).toBe('嗨，前辈！');
     expect(result.byId.get('b')?.translatedText).toBe('你……真是个傻瓜啊。');
     expect(result.byId.get('c')?.translatedText).toBe('这是怎么回事？');
     expect(result.byId.get('d')?.translatedText).toBe('出发！');
   });
 
-  it('补翻 every line with single-sentence requests when the batch numbering is incomplete', async () => {
-    const outputs = [
-      '1. 嗨，前辈！\n3. 出发！', // 编号覆盖不完整：整批弃用，绝不按编号信任填充
-      '嗨，前辈！', // a 单句补翻
-      '你……真是个傻瓜啊。', // b 单句补翻
-      '出发！', // c 单句补翻
-    ];
+  it('strips the echoed number prefix when a single-sentence reply still carries numbering', async () => {
+    const outputs = ['1. 嗨，前辈！'];
     const { transport, requests } = createTransport((_body, index) => outputs[index] ?? '');
     const result = await llmLocalTranslate(
       baseOptions({
         transport,
-        regions: [
-          { id: 'a', text: 'こんにちは、先輩！', direction: 'v' },
-          { id: 'b', text: 'お前…本当に馬鹿だな。', direction: 'v' },
-          { id: 'c', text: '출발!', direction: 'v' },
-        ],
-      }) as never,
-    );
-
-    expect(requests).toHaveLength(4);
-    expect(requests[1].body.messages?.[0]?.content).toContain('こんにちは、先輩！');
-    expect(result.byId.get('a')?.translatedText).toBe('嗨，前辈！');
-    expect(result.byId.get('b')?.translatedText).toBe('你……真是个傻瓜啊。');
-    expect(result.byId.get('c')?.translatedText).toBe('出发！');
-  });
-
-  it('falls back to plain sequential lines only when the output has no numbering at all', async () => {
-    const outputs = ['嗨，前辈！\n你……真是个傻瓜啊。\n出发！'];
-    const { transport, requests } = createTransport((_body, index) => outputs[index] ?? '');
-    const result = await llmLocalTranslate(
-      baseOptions({
-        transport,
-        regions: [
-          { id: 'a', text: 'こんにちは、先輩！', direction: 'v' },
-          { id: 'b', text: 'お前…本当に馬鹿だな。', direction: 'v' },
-          { id: 'c', text: '출발!', direction: 'v' },
-        ],
+        regions: [{ id: 'a', text: 'こんにちは、先輩！', direction: 'v' }],
       }) as never,
     );
 
     expect(requests).toHaveLength(1);
     expect(result.byId.get('a')?.translatedText).toBe('嗨，前辈！');
+  });
+
+  it('does not mix texts across regions: each request carries exactly one source text', async () => {
+    const outputs = ['嗨，前辈！', '你……真是个傻瓜啊。', '出发！'];
+    const { transport, requests } = createTransport((_body, index) => outputs[index] ?? '');
+    const result = await llmLocalTranslate(
+      baseOptions({
+        transport,
+        regions: [
+          { id: 'a', text: 'こんにちは、先輩！', direction: 'v' },
+          { id: 'b', text: 'お前…本当に馬鹿だな。', direction: 'v' },
+          { id: 'c', text: '출발!', direction: 'v' },
+        ],
+      }) as never,
+    );
+
+    expect(requests).toHaveLength(3);
+    for (const request of requests) {
+      const prompt = request.body.messages?.[0]?.content ?? '';
+      const contained = ['こんにちは、先輩！', 'お前…本当に馬鹿だな。', '출발!'].filter((t) => prompt.includes(t));
+      expect(contained).toHaveLength(1);
+    }
+    expect(result.byId.get('a')?.translatedText).toBe('嗨，前辈！');
     expect(result.byId.get('b')?.translatedText).toBe('你……真是个傻瓜啊。');
+    expect(result.byId.get('c')?.translatedText).toBe('出发！');
+  });
+
+  it('keeps single-sentence flow working when one request rejects, then re-requests by sentence', async () => {
+    const outputs = ['1. 嗨，前辈！', '1. 出发！']; // 模型在单句回复里复述编号，也要剥壳
+    const { transport, requests } = createTransport((_body, index) => outputs[index] ?? '');
+    const result = await llmLocalTranslate(
+      baseOptions({
+        transport,
+        regions: [
+          { id: 'a', text: 'こんにちは、先輩！', direction: 'v' },
+          { id: 'c', text: '출발!', direction: 'v' },
+        ],
+      }) as never,
+    );
+
+    expect(requests).toHaveLength(2);
+    expect(result.byId.get('a')?.translatedText).toBe('嗨，前辈！');
     expect(result.byId.get('c')?.translatedText).toBe('出发！');
   });
 
@@ -405,10 +419,9 @@ describe('llmLocalTranslate (mock transport end-to-end)', () => {
     expect(result.byId.get('r1')?.translatedText).toBe('你好，前辈！');
   });
 
-  it('uses batch requests of at most 4 lines for Hy-MT3 and rethrows on abort', async () => {
-    const { transport, requests } = createTransport((_body, index) =>
-      ['1. 译一\n2. 译二\n3. 译三\n4. 译四', '1. 译五\n2. 译六\n3. 译七'][index] ?? '',
-    );
+  it('sends one single-sentence request per region so misalignment is structurally impossible', async () => {
+    const outputs = ['译一', '译二', '译三', '译四', '译五', '译六', '译七'];
+    const { transport, requests } = createTransport((_body, index) => outputs[index] ?? '');
     const regions = ['src1', 'src2', 'src3', 'src4', 'src5', 'src6', 'src7'].map((text, i) => ({
       id: `r${i}`,
       text,
@@ -417,9 +430,10 @@ describe('llmLocalTranslate (mock transport end-to-end)', () => {
     const result = await llmLocalTranslate(
       baseOptions({ transport, regions, from: 'en' }) as never,
     );
-    expect(requests).toHaveLength(2);
-    expect(requests[0].body.messages?.[0]?.content).toContain('4. src4');
-    expect(requests[1].body.messages?.[0]?.content).toContain('1. src5');
+    expect(requests).toHaveLength(7);
+    expect(requests[0].body.messages?.[0]?.content).toContain('src1');
+    expect(requests[3].body.messages?.[0]?.content).toContain('src4');
+    expect(requests[6].body.messages?.[0]?.content).toContain('src7');
     expect(result.byId.size).toBe(7);
     expect(result.byId.get('r0')?.translatedText).toBe('译一');
     expect(result.byId.get('r6')?.translatedText).toBe('译七');
