@@ -1195,21 +1195,6 @@ body {
   gap: 8px;
 }
 
-.llm-preset-control {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.llm-preset-hint,
-.llm-local-hint {
-  font-size: 10.5px;
-  line-height: 1.35;
-  color: var(--text-tertiary);
-}
-
 .thinking-fixed-notice {
   color: var(--warning);
   font-size: 10.5px;

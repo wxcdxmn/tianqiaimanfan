@@ -34,6 +34,9 @@ export const extensionSettingsRevisionStorageKey = 'mangaTranslate.settingsRevis
 
 export type LlmProvider = PipelineConfig['llmProvider'];
 export type LlmAuthMode = PipelineConfig['llmAuthMode'];
+/** 「服务」下拉里的本地 Ollama 选项：沿用旧版取值，选中后由 toPipelineConfig 映射为本地大模型。 */
+export type LocalOllamaTranslator = 'local_ollama';
+export type TranslationServiceValue = PipelineConfig['translator'] | LocalOllamaTranslator;
 export type BuiltInLlmProvider = Exclude<LlmProvider, 'custom'>;
 export { llmBuiltInProviderDefinitions, llmProviderOptions };
 export type LlmProviderProfile = {
@@ -129,7 +132,7 @@ export type ExtensionSettings = {
   geminiAppModel: GeminiImageModel;
   geminiAppPromptTemplate: string;
   geminiAppAuthMode: GeminiAppAuthMode;
-  translator: PipelineConfig['translator'];
+  translator: TranslationServiceValue;
   llmProvider: LlmProvider;
   llmProfiles: Record<LlmProvider, LlmProviderProfile>;
   llmThinkingByModel: LlmThinkingByModel;
@@ -187,8 +190,16 @@ export { targetLanguageLabel };
  * 免费引擎之间刻意保持「选中哪个就用哪个」：以前是谷歌 → Bing → MyMemory
  * 自动降级，谷歌一限流就混进 Bing 的译文，同一章语气会跳；现在顺序只影响展示。
  */
+export const LOCAL_OLLAMA_TRANSLATOR: LocalOllamaTranslator = 'local_ollama';
+
+/** 本地 Ollama（Hy-MT3）默认接入参数：服务选「本地 Ollama」后自动生效，无需手动配置。 */
+export const LOCAL_OLLAMA_PRESET = {
+  baseUrl: 'http://127.0.0.1:11434/v1',
+  model: 'hy-mt3-local:latest',
+} as const;
+
 export const translationServiceOptions: ReadonlyArray<{
-  value: ExtensionSettings['translator'];
+  value: TranslationServiceValue;
   label: string;
 }> = [
   { value: 'google_web', label: '谷歌翻译' },
@@ -196,17 +207,7 @@ export const translationServiceOptions: ReadonlyArray<{
   { value: 'mymemory_web', label: 'MyMemory' },
   { value: 'deeplx_web', label: 'DeepLX' },
   { value: 'llm', label: '大模型' },
-];
-
-/** 「服务」下拉里的本地 Ollama 一键选项：选中即自动写入 translator/llmProvider/地址/模型。 */
-export const LOCAL_OLLAMA_SERVICE_VALUE = 'local_ollama' as const;
-
-export const translationServiceSelectOptions: ReadonlyArray<{
-  value: ExtensionSettings['translator'] | typeof LOCAL_OLLAMA_SERVICE_VALUE;
-  label: string;
-}> = [
-  ...translationServiceOptions,
-  { value: LOCAL_OLLAMA_SERVICE_VALUE, label: '本地 Ollama (Hy-MT3)' },
+  { value: LOCAL_OLLAMA_TRANSLATOR, label: '本地 Ollama' },
 ];
 
 export function buildGeminiImagePrompt(
@@ -397,11 +398,13 @@ export function normalizeSettings(value: unknown): ExtensionSettings {
   const legacyTranslator = raw.translator;
   const legacyGeminiAppEnabled = raw.imageEngine === 'gemini_app' && raw.geminiAppExperimentalEnabled === true;
   // 读旧配置时别把用户选的引擎抹平：只有认不出的值才退回谷歌。
-  const translator = legacyGeminiAppEnabled
+  const translator: TranslationServiceValue = legacyGeminiAppEnabled
     ? 'llm'
     : isTextTranslatorKind(legacyTranslator)
       ? legacyTranslator
-      : 'google_web';
+      : legacyTranslator === LOCAL_OLLAMA_TRANSLATOR
+        ? LOCAL_OLLAMA_TRANSLATOR
+        : 'google_web';
   const legacyBaseUrl = typeof raw.llmBaseUrl === 'string' ? raw.llmBaseUrl.trim() : '';
   const providerFromBaseUrl = detectBuiltInProviderByBaseUrl(legacyBaseUrl);
   const provider = raw.llmProvider === 'gemini_api'
@@ -502,6 +505,9 @@ export function normalizeSettings(value: unknown): ExtensionSettings {
 }
 
 export function resolveLlmBaseUrl(settings: ExtensionSettings): string {
+  if (settings.translator === LOCAL_OLLAMA_TRANSLATOR) {
+    return LOCAL_OLLAMA_PRESET.baseUrl;
+  }
   const profile = settings.llmProfiles[settings.llmProvider];
   if (settings.llmProvider === 'custom') {
     return profile.customBaseUrl.trim();
@@ -510,6 +516,9 @@ export function resolveLlmBaseUrl(settings: ExtensionSettings): string {
 }
 
 export function resolveLlmModel(settings: ExtensionSettings): string {
+  if (settings.translator === LOCAL_OLLAMA_TRANSLATOR) {
+    return LOCAL_OLLAMA_PRESET.model;
+  }
   const profile = settings.llmProfiles[settings.llmProvider];
   if (settings.llmProvider === 'custom') {
     return profile.modelCustom.trim();
@@ -521,41 +530,11 @@ export function resolveLlmModel(settings: ExtensionSettings): string {
   return customModel;
 }
 
-/** 本地 Ollama 快捷预设：与 README「本地大模型翻译（Ollama）」章节保持一致。 */
-export const LOCAL_OLLAMA_PRESET = {
-  label: '本地 Ollama (Hy-MT3)',
-  baseUrl: 'http://127.0.0.1:11434/v1',
-  model: 'hy-mt3-local:latest',
-} as const;
-
 const LOCAL_LLM_BASE_URL_PATTERN = /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?(?:\/|$)/i;
 
 /** 本机 Ollama 端点（127.0.0.1 / localhost / [::1]）：请求只到本机，无需 API Key。 */
 export function isLocalLlmBaseUrl(baseUrl: string): boolean {
   return LOCAL_LLM_BASE_URL_PATTERN.test(baseUrl.trim());
-}
-
-/** 当前设置是否就是「本地 Ollama 服务」：用于「服务」下拉复选该选项并显示已配置提示。 */
-export function isLocalOllamaServiceSelected(settings: {
-  translator: ExtensionSettings['translator'];
-  llmProvider: LlmProvider;
-  llmProfiles: Record<LlmProvider, Pick<LlmProviderProfile, 'customBaseUrl'>>;
-}): boolean {
-  return settings.translator === 'llm'
-    && settings.llmProvider === 'custom'
-    && isLocalLlmBaseUrl(settings.llmProfiles.custom.customBaseUrl);
-}
-
-/** 本地 Ollama 预设写入 custom 档案的字段（与 LOCAL_OLLAMA_PRESET 保持同源）。 */
-export function localOllamaProfilePatch(): Pick<
-  LlmProviderProfile,
-  'customBaseUrl' | 'modelCustom' | 'useCustomModel'
-> {
-  return {
-    customBaseUrl: LOCAL_OLLAMA_PRESET.baseUrl,
-    modelCustom: LOCAL_OLLAMA_PRESET.model,
-    useCustomModel: true,
-  };
 }
 
 export function requiresLlmApiKey(settings: ExtensionSettings): boolean {
@@ -623,6 +602,26 @@ export function validateSettings(settings: ExtensionSettings): string | null {
 }
 
 export function toPipelineConfig(settings: ExtensionSettings): PipelineConfig {
+  if (settings.translator === LOCAL_OLLAMA_TRANSLATOR) {
+    return {
+      sourceLang: settings.sourceLang || AUTO_SOURCE_LANGUAGE,
+      targetLang: settings.targetLang,
+      translator: 'llm',
+      llmProvider: 'custom',
+      llmAuthMode: 'api_key',
+      llmBaseUrl: LOCAL_OLLAMA_PRESET.baseUrl,
+      llmModel: LOCAL_OLLAMA_PRESET.model,
+      llmUseCustomModel: true,
+      llmThinkingLevel: undefined,
+      typesetDebug: settings.showTypesetDebug,
+      eraseDebug: settings.showEraseDebug,
+      collectDebugLog: settings.showTypesetDebug || settings.enableDebugLog,
+      ocrEngine: settings.ocrEngine,
+      ocrPostFilter: settings.disableOcrPostFilter ? 'off' : 'balanced',
+      llmOcrFilter: false,
+      processMode: settings.processMode,
+    };
+  }
   const profile = settings.llmProfiles[settings.llmProvider];
   return {
     sourceLang: settings.sourceLang || AUTO_SOURCE_LANGUAGE,
