@@ -77,6 +77,13 @@ export function targetLanguageName(to: string): string {
  * 外文残留检测：译文里若仍保留谚文/假名/大段原文回声，说明模型没真正翻译。
  * 返回残留字符数，用于择优录取更干净的候选。
  */
+/**
+ * 译文残留量（仅用于多轮候选间的择优，不做拒收）：
+ *  - 谚文/假名逐字符计数（译文混入原文语言 = 明显没翻干净）；
+ *  - 连续 ≥2 个拉丁字母/数字的串按长度计数（封顶 4）：
+ *    OCR 把拟声词/小字识别成「0TI」「MANGA18FX」这类噪声时，模型常原样复述，
+ *    只看谚文/假名会误判为「完美译文」而提前收工；单字符（如「B君」）不算噪声。
+ */
 export function countForeignResidue(text: string): number {
   let count = 0;
   for (const ch of text) {
@@ -88,6 +95,9 @@ export function countForeignResidue(text: string): number {
     ) {
       count += 1;
     }
+  }
+  for (const run of text.match(/[A-Za-z0-9]{2,}/gu) ?? []) {
+    count += Math.min(run.length, 4);
   }
   return count;
 }

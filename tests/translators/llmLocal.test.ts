@@ -182,10 +182,15 @@ describe('parsePlainLines', () => {
 });
 
 describe('residue & person-name gates', () => {
-  it('counts hangul and kana residue only', () => {
+  it('counts hangul/kana residue and latin noise runs, but not single latin chars', () => {
     expect(countForeignResidue('你好，前辈！')).toBe(0);
     expect(countForeignResidue('こんにちは、先輩')).toBe(5);
     expect(countForeignResidue('출발! 出发')).toBe(2);
+    // OCR 噪声「0TI」被模型原样复述：必须计入残留，否则择优会提前收工。
+    expect(countForeignResidue('0TI只要你不把它全都搞砸就行了，懂吗？!')).toBe(3);
+    expect(countForeignResidue('MANGA18FX')).toBe(4);
+    // 单个拉丁字符（B君、A线）不算噪声。
+    expect(countForeignResidue('B君出发')).toBe(0);
     expect(hasHan('出发')).toBe(true);
     expect(hasHan('출발')).toBe(false);
   });
@@ -341,6 +346,23 @@ describe('llmLocalTranslate (mock transport end-to-end)', () => {
 
     expect(requests.length).toBeGreaterThanOrEqual(2);
     expect(result.byId.get('r1')?.translatedText).toBe('你好，前辈');
+  });
+
+  it('re-requests when the first answer repeats OCR noise like a 0TI prefix', async () => {
+    const outputs = [
+      '0TI只要你不把它全都搞砸就行了，懂吗？!', // 第一轮：复述了 OCR 噪声前缀
+      '只要你不把它全都搞砸就行了，懂吗？!', // 补翻轮：干净版本，residue 0 → 收工
+    ];
+    const { transport, requests } = createTransport((_body, index) => outputs[index] ?? '');
+    const result = await llmLocalTranslate(
+      baseOptions({
+        transport,
+        regions: [{ id: 'r1', text: 'ぶっ壊さなければいいんだ。わかった？！', direction: 'h' }],
+      }) as never,
+    );
+
+    expect(requests.length).toBeGreaterThanOrEqual(2);
+    expect(result.byId.get('r1')?.translatedText).toBe('只要你不把它全都搞砸就行了，懂吗？!');
   });
 
   it('skips empty regions, rejects echoed source, and returns nothing when the model fails', async () => {
