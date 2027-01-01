@@ -24,7 +24,7 @@ import { preparePaddleOcrRuntime, warmupPaddleOcrRuntime } from "./ocr/paddleocr
 import { prepareInpaintSource, runInpaint, type PreparedInpaintSource } from "./inpaint";
 import { drawTypeset } from "./typeset";
 import { drawRegions } from "./visualize";
-import { coalesceBubbleRegions, mergeStackedTextFragments, mergeTextLines } from "./textlineMerge";
+import { coalesceBubbleRegions, mergeStackedTextFragments, mergeTextLines, splitOversizedRegions } from "./textlineMerge";
 import { planUntranslatedRestore } from "./untranslatedRestore";
 import { repairResidualRegions } from "./residualInk";
 import {
@@ -987,6 +987,17 @@ export async function runPipeline(
         regionCountAfter: latestRegions.length,
       });
     }
+  }
+  // 方案 B（合并规模护栏）：无论从哪条合并路径（行合并/堆叠碎片/气泡并段）
+  // 产生的巨型区域，都拆回源行——整页白块与整页大字块的最后防线。
+  const beforeOversizeSplit = latestRegions.length;
+  latestRegions = splitOversizedRegions(latestRegions, image.naturalWidth, image.naturalHeight);
+  if (latestRegions.length > beforeOversizeSplit) {
+    stageRegions.merged = cloneTextRegions(latestRegions);
+    logPipelineStage(options.observer, config, "pipeline.stage", "巨型区域拆回源行", {
+      regionCountBefore: beforeOversizeSplit,
+      regionCountAfter: latestRegions.length,
+    });
   }
   // Matched masks remain reachable through their regions; unmatched masks can
   // be reclaimed before the remaining stages allocate render canvases.

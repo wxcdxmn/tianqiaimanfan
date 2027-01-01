@@ -224,7 +224,8 @@ describe('gomuraw adapter', () => {
     const adapter = createGomurawAdapter();
     expect(adapter.findImages()).toEqual([]);
     expect(adapter.getVisiblePages?.().map((page) => page.pageIndex)).toEqual([0]);
-    const firstPageKey = adapter.getVisiblePages?.()[0].key;
+    const firstPageKey = adapter.getVisiblePages?.()[0]?.key as string;
+    expect(firstPageKey).toBeTruthy();
     expect(adapter.getReadingContextKey?.()).toBe(`gomuraw.onl${pathname}`);
 
     vi.stubGlobal('location', { hostname: 'gomuraw.onl', pathname: '/manga/another/chapter-1', href: 'https://gomuraw.onl/manga/another/chapter-1' });

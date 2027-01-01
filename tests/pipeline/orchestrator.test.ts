@@ -78,6 +78,9 @@ vi.mock('../../packages/image-pipeline/src/pipeline/textlineMerge', () => ({
   mergeTextLines: pipelineMocks.mergeTextLines,
   mergeStackedTextFragments: pipelineMocks.mergeStackedTextFragments,
   coalesceBubbleRegions: pipelineMocks.coalesceBubbleRegions,
+  // 方案 B 护栏：测试用的区域都在阈值内，透传即可
+  splitOversizedRegions: (regions: unknown[]) => regions,
+  OVERSIZED_REGION_MAX_PAGE_SHARE: 0.32,
 }));
 vi.mock('../../packages/image-pipeline/src/pipeline/maskRefinement', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../packages/image-pipeline/src/pipeline/maskRefinement')>(),

@@ -500,7 +500,10 @@ export function mergeStackedTextFragments(regions: TextRegion[]): TextRegion[] {
 // ---------------------------------------------------------------------------
 
 /** 气泡占整页面积超过这个比例时视为无框白底/整页框，不再按它并段。 */
-const BUBBLE_COALESCE_MAX_PAGE_SHARE = 0.5;
+// 方案 B（合并规模护栏）：真实气泡极少覆盖页面 30% 以上；
+// 更大的「气泡」几乎必然是检测误报（把大面积亮色区/人物白衣检成气泡），
+// 以它为聚合身份会把整页台词并成一个巨型区域（整页白块 + 整页大字块）。
+const BUBBLE_COALESCE_MAX_PAGE_SHARE = 0.3;
 /** 组内主导方向至少占这个比例才合并：横排与竖排混烧会算坏外框。 */
 const BUBBLE_COALESCE_MIN_DIRECTION_SHARE = 0.6;
 
@@ -594,6 +597,61 @@ export function coalesceBubbleRegions(
       continue;
     }
     result.push(coalescedBubbleRegion(members));
+  }
+  return result;
+}
+
+/** 单个区域覆盖页面面积的最大占比：超过视为过度合并，拆回源行。 */
+export const OVERSIZED_REGION_MAX_PAGE_SHARE = 0.32;
+
+/**
+ * 方案 B（合并规模护栏）：把过度合并的巨型区域拆回源行。
+ *
+ * 行合并 / 堆叠碎片合并 / 气泡内并段三条路径都可能因检测噪声把整页台词
+ * 并成一个巨型区域——整页白块（擦除范围失控）与整页大字块（拼接译文）
+ * 的直接来源。真实文本区域极少覆盖页面 32% 以上；超过时按合并前保留的
+ * 源行几何逐行还原（text/direction/box/quad 都在几何里），最坏情况退回
+ * 「多个独立小区域」，不会再出现整页级错位。
+ *
+ * 拆分时不继承父区域的气泡几何：巨型气泡往往正是过度合并的元凶
+ * （误检的大亮区），保留它会让排版继续被错误地约束进这个「气泡」。
+ */
+export function splitOversizedRegions(
+  regions: TextRegion[],
+  pageWidth: number,
+  pageHeight: number,
+  maxAreaShare: number = OVERSIZED_REGION_MAX_PAGE_SHARE,
+): TextRegion[] {
+  if (regions.length === 0 || pageWidth <= 0 || pageHeight <= 0) {
+    return regions;
+  }
+  const pageArea = Math.max(1, pageWidth * pageHeight);
+  const result: TextRegion[] = [];
+  for (const region of regions) {
+    const share = (region.box.width * region.box.height) / pageArea;
+    const geometryCount = region.sourceLineGeometries?.length ?? 0;
+    if (share <= maxAreaShare || geometryCount < 2) {
+      result.push(region);
+      continue;
+    }
+    const geometries = region.sourceLineGeometries!;
+    geometries.forEach((geometry, index) => {
+      result.push({
+        id: `${region.id}#s${index + 1}`,
+        box: { ...geometry.box },
+        ...(geometry.quad ? { quad: [...geometry.quad] as [QuadPoint, QuadPoint, QuadPoint, QuadPoint] } : {}),
+        direction: geometry.direction,
+        ...(region.fontSize !== undefined || geometry.fontSize !== undefined
+          ? { fontSize: geometry.fontSize ?? region.fontSize }
+          : {}),
+        fgColor: region.fgColor,
+        bgColor: region.bgColor,
+        prob: region.prob,
+        originalLineCount: 1,
+        sourceText: geometry.text,
+        translatedText: '',
+      });
+    });
   }
   return result;
 }
