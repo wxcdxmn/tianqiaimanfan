@@ -351,4 +351,37 @@ describe('runTranslate', () => {
     )).rejects.toThrow('当前模型不支持所选思考设置');
     expect(sentChatMessages).toHaveLength(1);
   });
+
+  it('keeps untranslated local-Ollama regions instead of failing the whole page', async () => {
+    // 回归（2027-01-01 诊断日志）：本地模型对拉丁噪声串原样回吐时，
+    // 批量入口 → translateOneStructured → translateOne 三层全部拿不到译文，
+    // 最终兜底 throw 曾直接炸掉整页翻译（已翻好的译文全部丢弃不渲染）。
+    // 现在要求：正常句子照常翻译，翻不出的 region 标记 translationFailed 保留原文。
+    const sentChatMessages = installRuntimeChatSequence([
+      '没事了\n别哭',       // region-1 批量入口：正常译文
+      'ESCANESPNE',         // region-2 批量入口：模型原样回吐（echo）
+      'ESCANESPNE',         // region-2 单句兜底：仍然回吐
+    ]);
+    const localConfig: PipelineConfig = {
+      ...baseConfig,
+      llmProvider: 'custom',
+      llmBaseUrl: 'http://127.0.0.1:11434/v1',
+      llmModel: 'hy-mt3-local:latest',
+    };
+
+    const result = await runTranslate(
+      [
+        makeRegion({ id: 'region-1', sourceText: 'もう大丈夫\n泣くな' }),
+        makeRegion({ id: 'region-2', sourceText: 'ESCANESPNE' }),
+      ],
+      localConfig,
+    );
+
+    expect(result.regions[0].translatedText).toBe('没事了\n别哭');
+    expect(result.regions[0].translationFailed).toBeFalsy();
+    expect(result.regions[1].translatedText).toBe('');
+    expect(result.regions[1].translationFailed).toBe(true);
+    // echo 放弃后每个翻不出的 region 最多 2 个请求（批量入口 + 单句兜底），不再无限重试
+    expect(sentChatMessages).toHaveLength(3);
+  });
 });

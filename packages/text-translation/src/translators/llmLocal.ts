@@ -416,7 +416,13 @@ export async function llmLocalTranslate(
     if (!text) return;
     const residue = countForeignResidue(text);
     const echo = text === todo[idx].text;
-    if (echo) return;
+    if (echo) {
+      // 模型原样回吐原文 = 对这个输入明确翻不出（拉丁噪声串/专有名词/非目标语言）。
+      // 实测 ESCANESPNE 连续 27 次请求全部回吐，重试毫无收益；直接放弃该项，
+      // 跳过阶段 2 补翻，上层会把该 region 标记为 translationFailed 保留原文。
+      done[idx] = true;
+      return;
+    }
     if (residue < bestResidue[idx] || (bestText[idx] === '' && !echo)) {
       bestText[idx] = text;
       bestResidue[idx] = residue;
@@ -486,7 +492,9 @@ export async function llmLocalTranslate(
     let anyMissing = false;
     for (let i = 0; i < todo.length; i += 1) {
       if (options.signal?.aborted) break;
-      if (done[i] && bestText[i]) continue;
+      // done 且已有译文 = 完成；done 且无译文 = echo 放弃项，跳过补翻；
+      // 未 done = 真正待补翻（请求失败或残留未清零）。
+      if (done[i]) continue;
       anyMissing = true;
       const termPairs = collectTermPairs(todo[i].text);
       const prompt = buildHyMtSinglePrompt(

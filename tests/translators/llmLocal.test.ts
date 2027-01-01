@@ -393,8 +393,8 @@ describe('llmLocalTranslate (mock transport end-to-end)', () => {
 
     expect(result.byId.get('empty')).toEqual({ translatedText: '', translatedColumns: undefined, skip: true });
     expect(result.byId.has('echo')).toBe(false);
-    // 首轮批量 + 两轮单句补翻（回声始终被拒）
-    expect(requests.length).toBeGreaterThanOrEqual(2);
+    // 回声（原样回吐）= 明确翻不出：首轮请求后直接放弃，不再触发两轮补翻
+    expect(requests.length).toBe(1);
   });
 
   it('keeps going when a batch request rejects, then补翻 by sentence', async () => {

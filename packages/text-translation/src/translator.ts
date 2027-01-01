@@ -825,6 +825,13 @@ export async function runTranslate<T extends TextTranslationRegion>(
     let llmBatchHitRegionCount = 0;
     let llmFallbackRegionCount = 0;
     let llmFallbackRequestCount = 0;
+    // 本地 Ollama 通道：批量入口内部已含「单句 + 两轮补翻」的完整重试，
+    // 未命中的 region 再走 translateOneStructured（内部同样是 llmLocalTranslate）
+    // 属于纯冗余重复请求；真正需要的是把「模型翻不出」降级为保留原文，
+    // 而不是让最后兜底 throw 炸掉整页翻译（实测：模型对拉丁噪声串
+    // ESCANESPNE 27 次全部原样回吐，三层重试 93 个请求后整页失败，
+    // 已翻好的译文全部丢弃不渲染——用户看到「翻到一半就失败」）。
+    const useLocalOllama = shouldUseLocalOllamaTranslation(config.llmBaseUrl ?? '');
     for (const region of regions) {
       const result = batched.get(region.id);
       if (result?.translatedText) {
@@ -834,6 +841,26 @@ export async function runTranslate<T extends TextTranslationRegion>(
           translatedText: result.translatedText,
           translatedColumns: result.translatedColumns,
         });
+        continue;
+      }
+
+      if (useLocalOllama) {
+        if (region.sourceText.trim()) {
+          llmFallbackRequestCount += 1;
+          try {
+            const translatedText = await runLlmRequest(
+              (requestConfig) => translateOne(region.sourceText, requestConfig, options),
+            );
+            if (translatedText.trim()) {
+              next.push({ ...region, translatedText, translatedColumns: undefined });
+              continue;
+            }
+          } catch (error) {
+            if (hasPipelineFailure(error)) throw error;
+            // 本地兜底也失败：标记 translationFailed，上层保留原文并回填原图。
+          }
+        }
+        next.push({ ...region, translationFailed: true });
         continue;
       }
 
@@ -857,10 +884,19 @@ export async function runTranslate<T extends TextTranslationRegion>(
           llmFallbackRequestCount += 1;
         }
       }
-      const translatedText = await runLlmRequest(
-        (requestConfig) => translateOne(region.sourceText, requestConfig, options),
-      );
-      next.push({ ...region, translatedText, translatedColumns: undefined });
+      try {
+        const translatedText = await runLlmRequest(
+          (requestConfig) => translateOne(region.sourceText, requestConfig, options),
+        );
+        next.push({ ...region, translatedText, translatedColumns: undefined });
+      } catch (error) {
+        if (error instanceof LlmThinkingConfigError || hasPipelineFailure(error)) {
+          throw error;
+        }
+        // 最后兜底仍失败：绝不让单个 region 炸掉整页翻译，
+        // 标记 translationFailed 让上层保留原文（表现为这处没翻，而不是整页报错）。
+        next.push({ ...region, translationFailed: true });
+      }
     }
     translationDebug.llmBatchHitRegionCount = llmBatchHitRegionCount;
     translationDebug.llmFallbackRegionCount = llmFallbackRegionCount;
