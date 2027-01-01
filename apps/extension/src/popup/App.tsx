@@ -13,6 +13,8 @@ import {
   defaultExtensionSettings,
   geminiAppModelOptions,
   geminiApiModelOptions,
+  LOCAL_OLLAMA_PRESET,
+  LOCAL_OLLAMA_TRANSLATOR,
   llmBuiltInProviderDefinitions,
   llmProviderOptions,
   optimizedGeminiAppPromptTemplate,
@@ -24,6 +26,11 @@ import {
   type LlmProvider,
 } from '../shared/config';
 import { getExtensionRuntime } from '../shared/extensionRuntime';
+import {
+  describeOllamaProbe,
+  probeOllama,
+  type OllamaProbeState,
+} from './ollamaProbe';
 import { sourceLanguageOptions, targetLanguageOptions } from '../shared/languages';
 import {
   getLlmThinkingControl,
@@ -416,6 +423,7 @@ export function App() {
   const [siteState, setSiteState] = useState<SiteControlState | null>(null);
   const [siteBusy, setSiteBusy] = useState(false);
   const [screenshotBusy, setScreenshotBusy] = useState(false);
+  const [ollamaProbe, setOllamaProbe] = useState<OllamaProbeState>({ kind: 'idle' });
 
   function getControlClient(): ExtensionControlClient {
     controlClientRef.current ??= createExtensionControlClient();
@@ -501,6 +509,21 @@ export function App() {
     }
     void loadShortcuts();
   }, []);
+
+  useEffect(() => {
+    if (loading || settings.translator !== LOCAL_OLLAMA_TRANSLATOR) {
+      setOllamaProbe({ kind: 'idle' });
+      return;
+    }
+    let cancelled = false;
+    setOllamaProbe({ kind: 'checking' });
+    void probeOllama(LOCAL_OLLAMA_PRESET.baseUrl, LOCAL_OLLAMA_PRESET.model).then((state) => {
+      if (!cancelled) setOllamaProbe(state);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loading, settings.translator]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1148,6 +1171,14 @@ export function App() {
                       disabled={loading}
                     />
                   </div>
+                  {settings.translator === LOCAL_OLLAMA_TRANSLATOR ? (
+                    <p
+                      className={`site-hint${ollamaProbe.kind === 'error' ? ' status-error' : ''}`}
+                      role="status"
+                    >
+                      {describeOllamaProbe(ollamaProbe)}
+                    </p>
+                  ) : null}
                   <div className="setting-row">
                     <Label className="field-label">原文</Label>
                     <SelectControl
