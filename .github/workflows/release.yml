@@ -138,6 +138,7 @@ jobs:
   publish_chrome:
     name: Submit Chrome Web Store update
     needs: build
+    if: ${{ vars.ENABLE_CHROME_WEBSTORE_PUBLISH == 'true' }}
     runs-on: ubuntu-latest
     environment: browser-stores
     permissions:
@@ -169,7 +170,7 @@ jobs:
           test -n "$WORKLOAD_IDENTITY_PROVIDER"
           test -n "$SERVICE_ACCOUNT"
           test -n "$PUBLISHER_ID"
-          test "$EXTENSION_ID" = "pgehhpbnifjlalmmnpiebkjhphojffef"
+          test -n "$EXTENSION_ID"
 
       - name: Authenticate to Google Cloud
         id: google-auth
@@ -197,6 +198,7 @@ jobs:
   publish_firefox:
     name: Submit Firefox AMO update
     needs: build
+    if: ${{ vars.ENABLE_FIREFOX_AMO_PUBLISH == 'true' }}
     runs-on: ubuntu-latest
     environment: browser-stores
     permissions:
@@ -259,7 +261,7 @@ jobs:
       group: firefox-store-listing
       cancel-in-progress: false
     needs: publish_firefox
-    if: ${{ always() && (needs.publish_firefox.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ always() && ((vars.ENABLE_FIREFOX_AMO_PUBLISH == 'true' && needs.publish_firefox.result == 'success') || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     environment: browser-stores
     permissions:

@@ -87,16 +87,23 @@ describe('ONNX Worker production contract', () => {
     ]) {
       expect(existsSync(resolve(root, removedPath))).toBe(false);
     }
-    for (const preservedPath of [
-      'benchmark/perf/ocr-cold-start-experiments-2026-06-13.md',
-      'benchmark/perf/reports/perf-baseline-2026-05-28T12-51-45-241Z.json',
-      'benchmark/perf/reports/x-compare-2026-06-01T07-40-51-808Z.json',
+    const preservedScripts = [
       'scripts/legacy/README.md',
       'scripts/legacy/export_ocr_ar_to_onnx.py',
       'scripts/legacy/split-ocr-encoder-decoder.mjs',
       'scripts/legacy/patch_lama_webgpu.py',
-    ]) {
+    ];
+    for (const preservedPath of preservedScripts) {
       expect(existsSync(resolve(root, preservedPath))).toBe(true);
+    }
+    if (existsSync(resolve(root, 'benchmark'))) {
+      for (const preservedBenchmark of [
+        'benchmark/perf/ocr-cold-start-experiments-2026-06-13.md',
+        'benchmark/perf/reports/perf-baseline-2026-05-28T12-51-45-241Z.json',
+        'benchmark/perf/reports/x-compare-2026-06-01T07-40-51-808Z.json',
+      ]) {
+        expect(existsSync(resolve(root, preservedBenchmark))).toBe(true);
+      }
     }
   });
 

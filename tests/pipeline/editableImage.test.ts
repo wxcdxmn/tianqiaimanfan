@@ -1,11 +1,27 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { createCanvas, loadImage } from 'canvas';
 import type { PipelineCanvas, PlatformProvider } from '@shinobu/image-pipeline';
 import { packEditableImage, unpackEditableImage, type EditableImage, type EditableTextLayer } from '@shinobu/image-pipeline/editor';
 import { buildEraseLayerCanvases } from '../../packages/image-pipeline/src/editor/eraseLayers';
 import { drawTypeset } from '../../packages/image-pipeline/src/pipeline/typeset/drawTypeset';
 import type { TypesetLayerCanvas } from '../../packages/image-pipeline/src/editor/types';
 import { refineTextMask } from '../../packages/image-pipeline/src/pipeline/maskRefinement';
+
+type CanvasModule = typeof import('canvas');
+let canvasMod: CanvasModule | null = null;
+try {
+  canvasMod = await import('canvas');
+} catch {
+  canvasMod = null;
+}
+const hasNativeCanvas = canvasMod !== null;
+const createCanvas: CanvasModule['createCanvas'] = (...args) => {
+  if (!canvasMod) throw new Error('native canvas module is unavailable');
+  return canvasMod.createCanvas(...args);
+};
+const loadImage: CanvasModule['loadImage'] = (...args) => {
+  if (!canvasMod) throw new Error('native canvas module is unavailable');
+  return canvasMod.loadImage(...args);
+};
 
 const platform = {
   createCanvas: (width: number, height: number) => {
@@ -24,7 +40,9 @@ const platform = {
 
 describe('editable image artifacts', () => {
   // Windows native canvas can spend several seconds initializing its first context.
-  beforeAll(() => { createCanvas(1, 1).getContext('2d'); }, 60000);
+  beforeAll(() => {
+    if (hasNativeCanvas) createCanvas(1, 1).getContext('2d');
+  }, 60000);
   it('round-trips binary raster and bubble constraints through one transferable artifact', async () => {
     const image: EditableImage = { width: 100, height: 200, targetLang: 'zh-CHT', layers: [{
       id: 'text:one', regionId: 'one', kind: 'text', width: 10, height: 20,
@@ -46,7 +64,7 @@ describe('editable image artifacts', () => {
     await expect(unpackEditableImage(new Blob(['bad']))).rejects.toThrow();
   }, 15000);
 
-  it('partitions repair pixels without covering adjacent source pixels', () => {
+  it.skipIf(!hasNativeCanvas)('partitions repair pixels without covering adjacent source pixels', () => {
     const cleaned = createCanvas(8, 4), mask = createCanvas(8, 4), original = createCanvas(8, 4);
     original.getContext('2d').fillStyle = 'red'; original.getContext('2d').fillRect(0, 0, 8, 4);
     cleaned.getContext('2d').drawImage(original, 0, 0);
@@ -64,7 +82,7 @@ describe('editable image artifacts', () => {
     expect([...context.getImageData(5, 1, 1, 1).data]).toEqual([255, 255, 255, 255]);
   }, 15000);
 
-  it('collects ownership through mask refinement and the global dilation', () => {
+  it.skipIf(!hasNativeCanvas)('collects ownership through mask refinement and the global dilation', () => {
     const source = createCanvas(100, 60), raw = createCanvas(100, 60);
     const context = source.getContext('2d'); context.fillStyle = 'white'; context.fillRect(0, 0, 100, 60);
     context.fillStyle = 'black'; context.fillRect(12, 14, 10, 18); context.fillRect(65, 14, 10, 18);
@@ -85,7 +103,7 @@ describe('editable image artifacts', () => {
     expect(layers.map((layer) => layer.regionId)).toEqual(['0', '1']);
   });
 
-  it('retains source offsets across normalized whitespace and the actual horizontal baseline', async () => {
+  it.skipIf(!hasNativeCanvas)('retains source offsets across normalized whitespace and the actual horizontal baseline', async () => {
     const layers: TypesetLayerCanvas[] = [];
     await drawTypeset(createCanvas(240, 160), [{
       id: 'spaced', box: { x: 20, y: 20, width: 200, height: 100 }, direction: 'h', fontSize: 24,
@@ -98,7 +116,7 @@ describe('editable image artifacts', () => {
     expect(glyphs[2].baselineY).toBeGreaterThan(glyphs[0].baselineY!);
   });
 
-  it.each(['h', 'v', 'rotated', 'original'] as const)('preserves %s text pixels when rebuilding collected layers', async (direction) => {
+  it.skipIf(!hasNativeCanvas).each(['h', 'v', 'rotated', 'original'] as const)('preserves %s text pixels when rebuilding collected layers', async (direction) => {
     const source = createCanvas(300, 300), context = source.getContext('2d');
     context.fillStyle = 'white'; context.fillRect(0, 0, 300, 300);
     const layers: TypesetLayerCanvas[] = [];

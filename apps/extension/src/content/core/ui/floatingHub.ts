@@ -258,6 +258,14 @@ function actionButton(iconKey: Parameters<typeof createIcon>[0], label: string, 
 }
 
 export function createFloatingHub(callbacks: FloatingHubCallbacks): FloatingHub {
+  if (typeof document === 'undefined') {
+    return {
+      setVisible: () => undefined,
+      setStatus: () => undefined,
+      setBusy: () => undefined,
+      destroy: () => undefined,
+    };
+  }
   ensureHubStyles();
 
   const host = document.createElement('div');

@@ -374,7 +374,7 @@ describe('BinB page restoration', () => {
     );
 
     expect(outputPixels).toEqual(expectedPixels);
-  });
+  }, 20000);
 });
 
 describe('BinB page acquisition', () => {

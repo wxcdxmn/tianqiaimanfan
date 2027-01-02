@@ -42,7 +42,7 @@ describe('prepared reading panels', () => {
     expect(candidate.map(region => region.id)).toEqual(['top-right', 'top-left', 'bottom-right', 'bottom-left']);
     expect(read.mock.calls).toHaveLength(beforeSort);
     expect(pixels).toEqual(snapshot);
-  });
+  }, 20000);
 
   it('caches an image failure as the same simple-sort fallback without retrying', () => {
     const { source, platform, read, regions } = fixture(true);

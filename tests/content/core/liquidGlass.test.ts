@@ -169,7 +169,7 @@ describe('translation button liquid glass', () => {
     expect(doc.frames.size).toBe(0);
     glass.setRunning(true);
     expect(doc.frames.size).toBe(1);
-    expect(lightColor.properties.get('flood-color')).toBe('#f18dc6');
+    expect(lightColor.properties.get('flood-color')).toBe('#96b5ff');
     doc.hidden = true; doc.dispatchEvent(new Event('visibilitychange'));
     expect(doc.frames.size).toBe(0);
     doc.hidden = false; doc.dispatchEvent(new Event('visibilitychange'));

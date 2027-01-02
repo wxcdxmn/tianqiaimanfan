@@ -8,6 +8,8 @@ const runtimeAdapter = 'apps/extension/src/shared/extensionRuntime.ts';
 const schemeAllowlist = new Set([
   runtimeAdapter,
   'apps/extension/src/shared/diagnosticLogClient.ts',
+  // Only renders a user-facing OLLAMA_ORIGINS troubleshooting hint.
+  'apps/extension/src/popup/ollamaProbe.ts',
 ]);
 const buildAdapterAllowlist = new Set([
   'apps/extension/manifest.ts',

@@ -1,6 +1,6 @@
 /**
  * 扩展重载后，页面里残留的旧 content script 仍会调用已销毁的
- * `chrome.*` API，浏览器因此抛出 "Extension context invalidated"。
+ * 扩展 API，浏览器因此抛出 "Extension context invalidated"。
  * 这些守卫让旧脚本自检 context、失效时安静退出，只提示刷新页面。
  */
 
@@ -50,7 +50,7 @@ export function guardListener<T extends Listener>(listener: T, label = ''): T {
 }
 
 /**
- * `chrome.runtime.connect` 在 context 失效时会直接抛错，这里返回 null
+ * `runtime.connect` 在 context 失效时会直接抛错，这里返回 null
  * 让调用方走「扩展已失效」分支，而不是炸出未捕获异常。
  */
 export function tryConnect(
