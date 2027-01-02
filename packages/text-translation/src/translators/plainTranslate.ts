@@ -13,12 +13,13 @@ export type PlainTranslateOptions = {
   maxChars?: number;
   signal?: AbortSignal;
   /**
-   * 指定通道时只走这一条通道，失败就直接报错，不跨通道降级。
+   * 首选通道：本次请求先试它，被限流/失败时按健康度自动降级到其余免费通道。
    *
-   * 用户在设置里选了「谷歌翻译」就是要谷歌：谷歌挂了应该让他看到失败，
-   * 而不是悄悄换成 Bing 的译文（语气和断句都不一样，整章风格会跳）。
+   * 用户在设置里选「谷歌翻译」表达的是「优先谷歌」；谷歌限流时静默降级到
+   * Bing/MyMemory/DeepLX，比整页失败或留下一堆原文更符合预期。不同通道的
+   * 语气差异由「首选通道承载绝大多数请求」来控制——降级只发生在少数请求上。
    */
-  provider?: PlainTranslateProviderId;
+  preferredProvider?: PlainTranslateProviderId;
 };
 
 type Provider = {
@@ -183,11 +184,16 @@ function rankProviders(): Provider[] {
     .map((entry) => entry.provider);
 }
 
+/** 首选通道冷却不超过这个时长时，等它而不是降级到更差的通道。 */
+export const PREFERRED_WAIT_CAP_MS = 8_000;
+
 /**
  * 逐条/合并翻译的统一入口。
  *
- * 默认按健康度轮换 Google → Bing → MyMemory（限流时自动降级）；一旦
- * options.provider 指定了通道，就只走那一条，绝不换用别的引擎。
+ * 按「首选通道优先、其余按健康度」排序尝试。首选通道短冷却（≤8s）时等它，
+ * 保住「谷歌主翻」的质量主导地位——降级到必应/MyMemory 的译文风格明显
+ * 不同，整章大规模切换比短暂等待更伤观感；只有首选长时间冷却或硬失败才
+ * 降级。全部通道都不可用时抛错，由上层决定整页失败还是保留原文。
  */
 export async function translatePlainTexts(
   texts: readonly string[],
@@ -201,19 +207,21 @@ export async function translatePlainTexts(
     return texts.map(() => '');
   }
 
-  const pinned = options.provider
-    ? PROVIDERS.filter((provider) => provider.id === options.provider)
-    : null;
-  if (pinned && pinned.length === 0) {
-    throw new Error(`未知的翻译通道: ${String(options.provider)}`);
+  const preferred = options.preferredProvider
+    ? PROVIDERS.find((provider) => provider.id === options.preferredProvider)
+    : undefined;
+  if (options.preferredProvider && !preferred) {
+    throw new Error(`未知的翻译通道: ${String(options.preferredProvider)}`);
   }
+  const rest = rankProviders().filter((provider) => provider.id !== preferred?.id);
+  const order = preferred ? [preferred, ...rest] : rankProviders();
 
   const errors: string[] = [];
   let hardWaited = false;
+  let preferredWaited = false;
   let sawThrottle = false;
 
   for (;;) {
-    const order = pinned ?? rankProviders();
     for (const provider of order) {
       if (options.signal?.aborted) {
         throw new DOMException('已取消', 'AbortError');
@@ -225,15 +233,12 @@ export async function translatePlainTexts(
         continue;
       }
       if (remaining > 0) {
-        if (pinned) {
-          // 指定引擎时最多等一次冷却：等完还失败就交给上层（限流标记 / LLM 兜底 ），
-          // 不能像多通道那样一轮轮等下去，否则整页会卡在指数退避里。
-          if (hardWaited) {
-            sawThrottle = true;
-            errors.push(`${provider.label} 限流冷却中（约 ${Math.ceil(remaining / 1000)}s）`);
-            continue;
-          }
-          hardWaited = true;
+        // 首选通道的短冷却值得等：这是「谷歌主翻」和「整章被必应接管」的分界线。
+        const isPreferredShortCooling = preferred?.id === provider.id
+          && !preferredWaited
+          && remaining <= PREFERRED_WAIT_CAP_MS;
+        if (isPreferredShortCooling) {
+          preferredWaited = true;
           await delay(remaining, options.signal);
         } else {
           const hasHealthy = order.some(
@@ -275,11 +280,7 @@ export async function translatePlainTexts(
       continue;
     }
     const detail = errors.slice(-4).join('；') || '未知错误';
-    const error = new Error(
-      pinned
-        ? `${pinned[0]?.label ?? '所选引擎'} 翻译失败: ${detail}`
-        : `免费翻译通道全部失败: ${detail}`,
-    ) as Error & { code?: string };
+    const error = new Error(`免费翻译通道全部失败: ${detail}`) as Error & { code?: string };
     if (sawThrottle) {
       // 告诉上层「这是限流，不是内容问题」，别再逐条空转重试。
       error.code = 'plain_throttled';
@@ -293,9 +294,9 @@ export function translatePlainText(
   from: string,
   to: string,
   signal?: AbortSignal,
-  provider?: PlainTranslateProviderId,
+  preferredProvider?: PlainTranslateProviderId,
 ): Promise<string> {
-  return translatePlainTexts([text], { from, to, signal, provider }).then((output) => output[0] ?? '');
+  return translatePlainTexts([text], { from, to, signal, preferredProvider }).then((output) => output[0] ?? '');
 }
 
 export function translatePlainBatch(
@@ -303,9 +304,9 @@ export function translatePlainBatch(
   from: string,
   to: string,
   signal?: AbortSignal,
-  provider?: PlainTranslateProviderId,
+  preferredProvider?: PlainTranslateProviderId,
 ): Promise<string[]> {
-  return translatePlainTexts(texts, { from, to, signal, provider });
+  return translatePlainTexts(texts, { from, to, signal, preferredProvider });
 }
 
 export type PlainTranslateDiagnostics = {

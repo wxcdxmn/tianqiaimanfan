@@ -321,7 +321,8 @@ describe('llmLocalTranslate (mock transport end-to-end)', () => {
 
     expect(requests).toHaveLength(3);
     for (const request of requests) {
-      const prompt = request.body.messages?.[0]?.content ?? '';
+      const rawContent = request.body.messages?.[0]?.content;
+      const prompt = typeof rawContent === 'string' ? rawContent : '';
       const contained = ['こんにちは、先輩！', 'お前…本当に馬鹿だな。', '출발!'].filter((t) => prompt.includes(t));
       expect(contained).toHaveLength(1);
     }
