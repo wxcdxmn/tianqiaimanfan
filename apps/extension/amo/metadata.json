@@ -14,16 +14,16 @@
     "zh-CN": "翻译网页漫画和图片中的文字，支持截图翻译、本地 OCR、去字与排版。"
   },
   "description": {
-    "en-US": "Tianqiaimanfan detects, recognizes, translates, removes, and typesets text inside images. Local image processing runs in the extension; configured translation providers receive only the data described in the privacy policy. Source: https://github.com/DonutShinobu/Tianqiaimanfan Privacy: https://github.com/DonutShinobu/Tianqiaimanfan/blob/master/PRIVACY_POLICY.md Support: https://github.com/DonutShinobu/Tianqiaimanfan/issues",
-    "zh-CN": "Tianqiaimanfan 可检测、识别、翻译、去字并重新排版网页图片中的文字。本地图片处理在扩展内完成；仅按隐私政策向用户配置的翻译服务发送所需数据。源码：https://github.com/DonutShinobu/Tianqiaimanfan 隐私政策：https://github.com/DonutShinobu/Tianqiaimanfan/blob/master/PRIVACY_POLICY.md 支持：https://github.com/DonutShinobu/Tianqiaimanfan/issues"
+    "en-US": "Tianqiaimanfan detects, recognizes, translates, removes, and typesets text inside images. Local image processing runs in the extension; configured translation providers receive only the data described in the privacy policy. Source: https://github.com/wxcdxmn/tianqiaimanfan Privacy: https://github.com/wxcdxmn/tianqiaimanfan/blob/master/PRIVACY_POLICY.md Support: https://github.com/wxcdxmn/tianqiaimanfan/issues",
+    "zh-CN": "Tianqiaimanfan 可检测、识别、翻译、去字并重新排版网页图片中的文字。本地图片处理在扩展内完成；仅按隐私政策向用户配置的翻译服务发送所需数据。源码：https://github.com/wxcdxmn/tianqiaimanfan 隐私政策：https://github.com/wxcdxmn/tianqiaimanfan/blob/master/PRIVACY_POLICY.md 支持：https://github.com/wxcdxmn/tianqiaimanfan/issues"
   },
   "homepage": {
-    "en-US": "https://github.com/DonutShinobu/Tianqiaimanfan",
-    "zh-CN": "https://github.com/DonutShinobu/Tianqiaimanfan"
+    "en-US": "https://github.com/wxcdxmn/tianqiaimanfan",
+    "zh-CN": "https://github.com/wxcdxmn/tianqiaimanfan"
   },
   "support_url": {
-    "en-US": "https://github.com/DonutShinobu/Tianqiaimanfan/issues",
-    "zh-CN": "https://github.com/DonutShinobu/Tianqiaimanfan/issues"
+    "en-US": "https://github.com/wxcdxmn/tianqiaimanfan/issues",
+    "zh-CN": "https://github.com/wxcdxmn/tianqiaimanfan/issues"
   },
   "requires_payment": false,
   "version": {

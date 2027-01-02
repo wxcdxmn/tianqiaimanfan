@@ -1,8 +1,8 @@
-# ShinobuTranslator 隐私政策
+# 天恰漫翻（Tianqiaimanfan）隐私政策
 
-**最后更新：2026 年 7 月 28 日**
+**最后更新：2027 年 1 月 2 日**
 
-本政策适用于 Shinobu Translator Web 和 ShinobuTranslator 浏览器扩展。两者均为无账户的 GPL-3.0 开源工具，但支持的处理方式不同。源代码位于 [DonutShinobu/ShinobuTranslator](https://github.com/DonutShinobu/ShinobuTranslator)。
+本政策适用于天恰漫翻（Tianqiaimanfan）浏览器扩展及配套 Web 版。两者均为无账户的 GPL-3.0 开源工具（基于上游 ShinobuTranslator 演进），但支持的处理方式不同。源代码位于 [wxcdxmn/tianqiaimanfan](https://github.com/wxcdxmn/tianqiaimanfan)。
 
 ## 1. 我们不建立的内容
 

@@ -1,6 +1,6 @@
-# Shinobu Translator
+# 天恰漫翻（Tianqiaimanfan）领域词汇
 
-Shinobu Translator 扩展与 Web 工作台共用的领域词汇，明确漫画图片翻译流程中容易混淆的产品概念。
+天恰漫翻扩展与 Web 工作台共用的领域词汇，明确漫画图片翻译流程中容易混淆的产品概念。
 
 ## Language
 

@@ -92,10 +92,17 @@ benchmark/perf/reports/
 benchmark/typeset/fonts/
 benchmark/typeset/fixtures/
 
-# Claude skills
-.claude/worktrees/
+# Claude / AI agent local configs & worktrees
+.agents/
+.claude/
+.codex/
+.codegraph/
 .playwright/
 .worktrees/
+
+# Extension signing keys & local packages
+*.crx
+*.pem
 
 # Google GitHub Actions short-lived credentials
 gha-creds-*.json

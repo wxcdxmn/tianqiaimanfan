@@ -30,9 +30,9 @@ if (!metadata.version?.approval_notes) {
   throw new Error('AMO version approval_notes are required');
 }
 for (const requiredUrl of [
-  'https://github.com/DonutShinobu/ShinobuTranslator',
-  'https://github.com/DonutShinobu/ShinobuTranslator/issues',
-  'https://github.com/DonutShinobu/ShinobuTranslator/blob/master/PRIVACY_POLICY.md',
+  'https://github.com/wxcdxmn/tianqiaimanfan',
+  'https://github.com/wxcdxmn/tianqiaimanfan/issues',
+  'https://github.com/wxcdxmn/tianqiaimanfan/blob/master/PRIVACY_POLICY.md',
 ]) {
   if (!JSON.stringify(metadata).includes(requiredUrl)) {
     throw new Error(`AMO metadata is missing required link: ${requiredUrl}`);

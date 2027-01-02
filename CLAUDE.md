@@ -1,85 +1,24 @@
 # CLAUDE.md
 
-Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
+本仓库是 **天恰漫翻（Tianqiaimanfan）** 的源码主仓（基于 npm workspaces 的 TypeScript monorepo）。
 
-**Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
+## 项目概况
 
-## 1. Think Before Coding
+- **核心产品**：`apps/extension/`（Chrome / Edge 109+ 为主，兼顾 Firefox 构建）
+- **视觉流水线**：`packages/image-pipeline/`（文本检测 → 气泡分割 → OCR → 文本行合并/气泡并段 → 蒙版细化 → 去字修复 → 自动排版）
+- **翻译模块**：`packages/text-translation/`（谷歌 / 必应 / MyMemory / DeepLX 免费通道轮换兜底 + 云端 LLM + 本地 Ollama / Hy-MT3 单句直译链路）
+- **推理运行时**：`packages/model-runtime/`、`packages/browser-runtime/`、`packages/translator-core/`
 
-**Don't assume. Don't hide confusion. Surface tradeoffs.**
+## 开发与验证约定
 
-Before implementing:
-- State your assumptions explicitly. If uncertain, ask.
-- If multiple interpretations exist, present them - don't pick silently.
-- If a simpler approach exists, say so. Push back when warranted.
-- If something is unclear, stop. Name what's confusing. Ask.
-
-## 2. Simplicity First
-
-**Minimum code that solves the problem. Nothing speculative.**
-
-- No features beyond what was asked.
-- No abstractions for single-use code.
-- No "flexibility" or "configurability" that wasn't requested.
-- No error handling for impossible scenarios.
-- If you write 200 lines and it could be 50, rewrite it.
-
-Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
-
-## 3. Surgical Changes
-
-**Touch only what you must. Clean up only your own mess.**
-
-When editing existing code:
-- Don't "improve" adjacent code, comments, or formatting.
-- Don't refactor things that aren't broken.
-- Match existing style, even if you'd do it differently.
-- If you notice unrelated dead code, mention it - don't delete it.
-
-When your changes create orphans:
-- Remove imports/variables/functions that YOUR changes made unused.
-- Don't remove pre-existing dead code unless asked.
-
-The test: Every changed line should trace directly to the user's request.
-
-## 4. Goal-Driven Execution
-
-**Define success criteria. Loop until verified.**
-
-Transform tasks into verifiable goals:
-- "Add validation" → "Write tests for invalid inputs, then make them pass"
-- "Fix the bug" → "Write a test that reproduces it, then make it pass"
-- "Refactor X" → "Ensure tests pass before and after"
-
-For multi-step tasks, state a brief plan:
-```
-1. [Step] → verify: [check]
-2. [Step] → verify: [check]
-3. [Step] → verify: [check]
-```
-
-Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
-
-## 5. 用户需求
-- 使用中文回复用户和创建提案、计划
-- 发版保留用户确认的插件简介和商店介绍；未经用户明确要求，不修改 manifest.description 或覆盖商店 summary、description。版本更新日志单独维护。
-- 修复bug或者开发新功能后，询问用户是否需要编译插件并替换掉 D:\Downloads\ShinobuTranslator ，供用户进行测试。更新benchmark等用户无法直接使用的更新不需要进行这一步。
-- 创建trellis任务前先创建worktree，进入worktree之后再开始创建trellis任务。
-
----
-
-**These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
-
-## Agent skills
-
-### Issue tracker
-
-Issues and PRDs are tracked in GitHub Issues. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Use the five default canonical triage labels. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Use the single-context domain documentation layout. See `docs/agents/domain.md`.
+- **包管理器**：仅使用 **npm**（Node.js 24+，`package-lock.json`），不要引入 pnpm/yarn 锁文件。
+- **回复语言**：使用中文回复用户与编写文档、提交说明。
+- **改动原则**：
+  - 修改代码前先确认真实根因，避免在下游叠加互相冲突的启发式补丁。
+  - 修改核心视觉/翻译/扩展逻辑时，同步补充或更新 `tests/` 下的单测。
+  - 未经用户明确要求，不要随意修改 `apps/extension/public/manifest.json` 的核心描述或商店介绍，版本变更记录在 `CHANGELOG.md`。
+- **提交前检查**：
+  - 类型检查：`npm run typecheck`
+  - 单元测试：`npm test`
+  - 扩展构建：`npm run build:extension:chromium`（构建前会自动同步 ORT 运行时；模型文件按 `apps/extension/model-release.json` 校验）
+- **工作区整洁**：不要把构建产物（`manifest.json`、`content.js`、`chunks/`、`*.crx`、`*.pem` 等）放到仓库根目录。

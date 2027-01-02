@@ -61,5 +61,5 @@ Shinobu Translator Web 是志愿维护的非盈利开源项目，不提供 SLA�
 - 原始错误消息。
 
 导出后仍请先人工打开检查，再使用
-[Web 版问题模板](https://github.com/DonutShinobu/ShinobuTranslator/issues/new?template=web-bug.yml)
+[Web 版问题模板](https://github.com/wxcdxmn/tianqiaimanfan/issues/new?template=web-bug.yml)
 提交。公开 Issue 中不要上传敏感数据。
