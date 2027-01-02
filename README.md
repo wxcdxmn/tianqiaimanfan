@@ -203,16 +203,18 @@ npm run check             # 完整质量门控
 apps/
   extension/        浏览器扩展（Chromium / Firefox）
   web/              网页版
-  model-gateway/    模型资源网关
+  model-gateway/    模型网关
 packages/
-  image-pipeline/   检测、OCR、去字与排版流水线
-  text-translation/ 翻译供应商接入
-  model-runtime/    模型加载与 ONNX Worker
-  translator-core/  任务核心
-  ...
+  image-pipeline/   图像与排版管线（检测、OCR、去字与排版）
+  text-translation/ 翻译通道（多引擎与 LLM 供应商接入）
+  model-runtime/    本地推理运行时（模型加载与 ONNX Worker）
+  translator-core/  核心调度（翻译任务流程编排）
 public/
   models/           模型清单与词典
   icons/            图标资源
+scripts/            构建与发布脚本
+tests/              自动化测试
+docs/               项目文档
 ```
 
 ## 隐私
