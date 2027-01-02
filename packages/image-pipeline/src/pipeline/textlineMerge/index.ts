@@ -331,6 +331,22 @@ function shouldMergeStackedFragments(a: TextRegion, b: TextRegion): boolean {
   if (ra.width <= 0 || rb.width <= 0 || ra.height <= 0 || rb.height <= 0) {
     return false;
   }
+  if ((a.bubbleBox || b.bubbleBox) && bubbleIdentity(a) !== bubbleIdentity(b)) {
+    return false;
+  }
+  // 竖排文字的“堆叠”是横向排列的，AABB 规则不适用，交给上游合并处理。
+  if ((a.direction ?? "h") === "v" || (b.direction ?? "h") === "v") {
+    return false;
+  }
+  const sizeA = a.fontSize && a.fontSize > 0
+    ? a.fontSize
+    : ra.height / Math.max(1, a.originalLineCount ?? 1);
+  const sizeB = b.fontSize && b.fontSize > 0
+    ? b.fontSize
+    : rb.height / Math.max(1, b.originalLineCount ?? 1);
+  if (Math.max(sizeA, sizeB) / Math.max(1, Math.min(sizeA, sizeB)) > 2.2) {
+    return false;
+  }
   const minWidth = Math.min(ra.width, rb.width);
   const minHeight = Math.min(ra.height, rb.height);
   if (rectHorizontalOverlap(ra, rb) / minWidth < STACK_MERGE_MIN_HORIZONTAL_OVERLAP) {
@@ -340,11 +356,6 @@ function shouldMergeStackedFragments(a: TextRegion, b: TextRegion): boolean {
     return false;
   }
   if (Math.max(ra.width, rb.width) / minWidth > STACK_MERGE_MAX_WIDTH_RATIO) {
-    return false;
-  }
-  // 竖排文字的“堆叠”是横向排列的，AABB 规则不适用，交给上游合并处理。
-  const direction = a.direction ?? b.direction;
-  if (direction === "v") {
     return false;
   }
   return true;
@@ -510,18 +521,11 @@ export function mergeStackedTextFragments(regions: TextRegion[]): TextRegion[] {
 // 更大的「气泡」几乎必然是检测误报（把大面积亮色区/人物白衣检成气泡），
 // 以它为聚合身份会把整页台词并成一个巨型区域（整页白块 + 整页大字块）。
 const BUBBLE_COALESCE_MAX_PAGE_SHARE = 0.3;
-/** 组内主导方向至少占这个比例才合并：横排与竖排混烧会算坏外框。 */
-const BUBBLE_COALESCE_MIN_DIRECTION_SHARE = 0.6;
 
 function bubbleIdentity(region: TextRegion): string | null {
   const bubble = region.bubbleBox;
   if (!bubble) return null;
   return `${bubble.x}:${bubble.y}:${bubble.width}:${bubble.height}`;
-}
-
-function dominantDirectionShare(members: readonly TextRegion[]): number {
-  const horizontal = members.filter((member) => (member.direction ?? "h") === "h").length;
-  return Math.max(horizontal, members.length - horizontal) / Math.max(1, members.length);
 }
 
 function coalescedBubbleRegion(members: TextRegion[]): TextRegion {
@@ -564,6 +568,120 @@ function coalescedBubbleRegion(members: TextRegion[]): TextRegion {
  * - 气泡占整页一半以上时跳过，避免把满屏白底当成一个大气泡吃掉整页文字；
  * - 组内方向必须一致，横竖排混在一起时外框会算歪，宁可不动。
  */
+function bubbleMaskMaxRowRun(mask: TextRegion["bubbleMask"], y: number): number {
+  if (!mask || y < mask.y || y >= mask.y + mask.height) return 0;
+  const rowOffset = (y - mask.y) * mask.width;
+  let best = 0;
+  let current = 0;
+  for (let x = 0; x < mask.width; x += 1) {
+    if (mask.data[rowOffset + x]) {
+      current += 1;
+      if (current > best) best = current;
+    } else {
+      current = 0;
+    }
+  }
+  return best;
+}
+
+function bubbleMaskMaxColRun(mask: TextRegion["bubbleMask"], x: number): number {
+  if (!mask || x < mask.x || x >= mask.x + mask.width) return 0;
+  const colOffset = x - mask.x;
+  let best = 0;
+  let current = 0;
+  for (let y = 0; y < mask.height; y += 1) {
+    if (mask.data[y * mask.width + colOffset]) {
+      current += 1;
+      if (current > best) best = current;
+    } else {
+      current = 0;
+    }
+  }
+  return best;
+}
+
+function regionEstimatedLineSize(region: TextRegion): number {
+  const dir = region.direction ?? "h";
+  return region.fontSize && region.fontSize > 0
+    ? region.fontSize
+    : (dir === "v" ? region.box.width : region.box.height) / Math.max(1, region.originalLineCount ?? 1);
+}
+
+function isLowConfidenceGiantFragment(region: TextRegion): boolean {
+  return (region.originalLineCount ?? 1) <= 1
+    && region.sourceText.trim().length <= 2
+    && (region.prob ?? 1) < 0.5
+    && Math.min(region.box.width, region.box.height) >= 80;
+}
+
+function canCoalesceBubblePair(
+  a: TextRegion,
+  b: TextRegion,
+  bubbleMask: TextRegion["bubbleMask"],
+): boolean {
+  const dirA = a.direction ?? "h";
+  const dirB = b.direction ?? "h";
+  if (dirA !== dirB || isLowConfidenceGiantFragment(a) || isLowConfidenceGiantFragment(b)) {
+    return false;
+  }
+  const sizeA = regionEstimatedLineSize(a);
+  const sizeB = regionEstimatedLineSize(b);
+  if (Math.max(sizeA, sizeB) / Math.max(1, Math.min(sizeA, sizeB)) > 2.2) {
+    return false;
+  }
+  const refFont = Math.max(14, Math.min(sizeA, sizeB));
+  if (dirA === "h") {
+    const top = a.box.y <= b.box.y ? a : b;
+    const bottom = top === a ? b : a;
+    const gapY = bottom.box.y - (top.box.y + top.box.height);
+    if (gapY > refFont * 2.2) return false;
+    const overlapX = Math.max(
+      0,
+      Math.min(top.box.x + top.box.width, bottom.box.x + bottom.box.width) - Math.max(top.box.x, bottom.box.x),
+    );
+    if (overlapX <= 0 && gapY > refFont * 0.5) return false;
+    if (bubbleMask && gapY > refFont * 0.5) {
+      const topSpan = bubbleMaskMaxRowRun(bubbleMask, Math.round(top.box.y + top.box.height / 2));
+      const bottomSpan = bubbleMaskMaxRowRun(bubbleMask, Math.round(bottom.box.y + bottom.box.height / 2));
+      const minSpan = Math.min(topSpan, bottomSpan);
+      if (minSpan > 0) {
+        const y0 = top.box.y + top.box.height;
+        const y1 = bottom.box.y;
+        let minGapSpan = minSpan;
+        for (let k = 1; k <= 5; k += 1) {
+          minGapSpan = Math.min(minGapSpan, bubbleMaskMaxRowRun(bubbleMask, Math.round(y0 + ((y1 - y0) * k) / 6)));
+        }
+        if (minGapSpan < minSpan * 0.58) return false;
+      }
+    }
+    return true;
+  }
+  const left = a.box.x <= b.box.x ? a : b;
+  const right = left === a ? b : a;
+  const gapX = right.box.x - (left.box.x + left.box.width);
+  if (gapX > refFont * 2.2) return false;
+  const overlapY = Math.max(
+    0,
+    Math.min(left.box.y + left.box.height, right.box.y + right.box.height) - Math.max(left.box.y, right.box.y),
+  );
+  if (overlapY <= 0 && gapX > refFont * 0.5) return false;
+  if (bubbleMask && gapX > refFont * 0.5) {
+    const leftSpan = bubbleMaskMaxColRun(bubbleMask, Math.round(left.box.x + left.box.width / 2));
+    const rightSpan = bubbleMaskMaxColRun(bubbleMask, Math.round(right.box.x + right.box.width / 2));
+    const minSpan = Math.min(leftSpan, rightSpan);
+    if (minSpan > 0) {
+      const x0 = left.box.x + left.box.width;
+      const x1 = right.box.x;
+      let minGapSpan = minSpan;
+      for (let k = 1; k <= 5; k += 1) {
+        minGapSpan = Math.min(minGapSpan, bubbleMaskMaxColRun(bubbleMask, Math.round(x0 + ((x1 - x0) * k) / 6)));
+      }
+      if (minGapSpan < minSpan * 0.58) return false;
+    }
+  }
+  return true;
+}
+
 export function coalesceBubbleRegions(
   regions: TextRegion[],
   pageWidth: number,
@@ -597,12 +715,44 @@ export function coalesceBubbleRegions(
     const bubbleShare = bubble
       ? (bubble.width * bubble.height) / pageArea
       : 0;
-    if (bubbleShare > BUBBLE_COALESCE_MAX_PAGE_SHARE
-      || dominantDirectionShare(members) < BUBBLE_COALESCE_MIN_DIRECTION_SHARE) {
+    if (bubbleShare > BUBBLE_COALESCE_MAX_PAGE_SHARE) {
       result.push(...members);
       continue;
     }
-    result.push(coalescedBubbleRegion(members));
+    const bubbleMask = members.find((member) => member.bubbleMask)?.bubbleMask;
+    const parent = members.map((_, idx) => idx);
+    const find = (idx: number): number => {
+      let root = idx;
+      while (parent[root] !== root) root = parent[root];
+      while (parent[idx] !== root) {
+        const next = parent[idx];
+        parent[idx] = root;
+        idx = next;
+      }
+      return root;
+    };
+    for (let u = 0; u < members.length; u += 1) {
+      for (let v = u + 1; v < members.length; v += 1) {
+        if (find(u) !== find(v) && canCoalesceBubblePair(members[u], members[v], bubbleMask)) {
+          parent[find(u)] = find(v);
+        }
+      }
+    }
+    const subGroups = new Map<number, TextRegion[]>();
+    const subOrder: number[] = [];
+    for (let u = 0; u < members.length; u += 1) {
+      const root = find(u);
+      const bucket = subGroups.get(root);
+      if (bucket) bucket.push(members[u]);
+      else {
+        subGroups.set(root, [members[u]]);
+        subOrder.push(root);
+      }
+    }
+    for (const root of subOrder) {
+      const subMembers = subGroups.get(root)!;
+      result.push(subMembers.length === 1 ? subMembers[0] : coalescedBubbleRegion(subMembers));
+    }
   }
   return result;
 }

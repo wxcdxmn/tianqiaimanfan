@@ -1005,6 +1005,9 @@ export async function runPipeline(
   try {
     const t0 = performance.now();
     const beforeMergeCount = latestRegions.length;
+    if (detectedBubbles.length > 0) {
+      matchRegionsToBubbles(latestRegions, detectedBubbles);
+    }
     const lineMerged = mergeTextLines(latestRegions, image.naturalWidth, image.naturalHeight);
     // 兜底：把“首行窄框 + 余下多行块”这类被上游漏合的碎片合回一段，
     // 否则两组译文会各自排版并叠在同一个气泡里。
@@ -1054,6 +1057,9 @@ export async function runPipeline(
   const beforeOversizeSplit = latestRegions.length;
   latestRegions = splitOversizedRegions(latestRegions, image.naturalWidth, image.naturalHeight);
   if (latestRegions.length > beforeOversizeSplit) {
+    if (detectedBubbles.length > 0) {
+      matchRegionsToBubbles(latestRegions, detectedBubbles);
+    }
     stageRegions.merged = cloneTextRegions(latestRegions);
     logPipelineStage(options.observer, config, "pipeline.stage", "巨型区域拆回源行", {
       regionCountBefore: beforeOversizeSplit,
@@ -1567,8 +1573,82 @@ export async function runPipeline(
     report(onProgress, "typeset", typesetLabel);
     try {
       const t0 = performance.now();
+      const clampRegionToBubbleInterior = (region: TextRegion): TextRegion => {
+        const bm = region.bubbleMask;
+        if (!bm || bm.width <= 0 || bm.height <= 0 || bm.data.length < bm.width * bm.height) {
+          return region;
+        }
+        const bw = bm.width;
+        const bh = bm.height;
+        const rowCounts = new Uint32Array(bh);
+        let maxRow = 0;
+        for (let ry = 0; ry < bh; ry += 1) {
+          let count = 0;
+          const rowOffset = ry * bw;
+          for (let rx = 0; rx < bw; rx += 1) {
+            if (bm.data[rowOffset + rx]) count += 1;
+          }
+          rowCounts[ry] = count;
+          if (count > maxRow) maxRow = count;
+        }
+        if (maxRow < 8) return region;
+        const rowThreshold = maxRow * 0.28;
+        let y0 = 0;
+        let y1 = bh - 1;
+        while (y0 < bh && rowCounts[y0] < rowThreshold) y0 += 1;
+        while (y1 > y0 && rowCounts[y1] < rowThreshold) y1 -= 1;
+        const colCounts = new Uint32Array(bw);
+        let maxCol = 0;
+        for (let rx = 0; rx < bw; rx += 1) {
+          let count = 0;
+          for (let ry = y0; ry <= y1; ry += 1) {
+            if (bm.data[ry * bw + rx]) count += 1;
+          }
+          colCounts[rx] = count;
+          if (count > maxCol) maxCol = count;
+        }
+        if (maxCol < 8) return region;
+        const colThreshold = maxCol * 0.28;
+        let x0 = 0;
+        let x1 = bw - 1;
+        while (x0 < bw && colCounts[x0] < colThreshold) x0 += 1;
+        while (x1 > x0 && colCounts[x1] < colThreshold) x1 -= 1;
+        const padX = Math.max(3, Math.min(12, Math.round((x1 - x0 + 1) * 0.06)));
+        const padY = Math.max(3, Math.min(12, Math.round((y1 - y0 + 1) * 0.06)));
+        const safeX0 = bm.x + x0 + padX;
+        const safeX1 = bm.x + x1 + 1 - padX;
+        const safeY0 = bm.y + y0 + padY;
+        const safeY1 = bm.y + y1 + 1 - padY;
+        const safeW = safeX1 - safeX0;
+        const safeH = safeY1 - safeY0;
+        if (safeW < 12 || safeH < 12) return region;
+        const ob = region.box;
+        const nw = Math.min(ob.width, safeW);
+        const nh = Math.min(ob.height, safeH);
+        const nx = Math.max(safeX0, Math.min(ob.x, safeX1 - nw));
+        const ny = Math.max(safeY0, Math.min(ob.y, safeY1 - nh));
+        if (nx === ob.x && ny === ob.y && nw === ob.width && nh === ob.height) {
+          return region;
+        }
+        const scaleX = ob.width > 0 ? nw / ob.width : 1;
+        const scaleY = ob.height > 0 ? nh / ob.height : 1;
+        return {
+          ...region,
+          box: { x: nx, y: ny, width: nw, height: nh },
+          ...(region.quad
+            ? {
+              quad: region.quad.map((qp) => ({
+                x: nx + (qp.x - ob.x) * scaleX,
+                y: ny + (qp.y - ob.y) * scaleY,
+              })) as TextRegion["quad"],
+            }
+            : {}),
+        };
+      };
       // 翻译失败的区域既没擦除也不能重排，否则原文会被原生字覆盖出重影。
-      const typesetRegions = latestRegions.filter((region) => !region.translationFailed);
+      const typesetRegions = latestRegions
+        .filter((region) => !region.translationFailed)
+        .map(clampRegionToBubbleInterior);
       const typesetResult = await drawTypeset(cleanedCanvas, typesetRegions, config.targetLang, {
         debugMode: config.typesetDebug,
         renderText: true,

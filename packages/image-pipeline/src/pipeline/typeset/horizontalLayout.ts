@@ -591,7 +591,19 @@ export function computeFullHorizontalTypeset(
     for (let attempt = 0; !sourceLineLayoutEnabled && attempt < 2; attempt += 1) {
       const overflowing = lineBoxes.some((line) => line.width > line.maxWidth + 0.5);
       if (!overflowing || lineBoxes.length === 0) break;
-      const safeWrapWidth = Math.max(20, Math.min(...lineBoxes.map((line) => line.maxWidth)));
+      const safeWidths = lineBoxes.map((line) => line.maxWidth).filter((value) => Number.isFinite(value));
+      const sortedWidths = [...safeWidths].sort((a, b) => a - b);
+      const mid = Math.floor(sortedWidths.length / 2);
+      const medianWidth = sortedWidths.length === 0
+        ? contentWidth
+        : sortedWidths.length % 2 === 1
+          ? sortedWidths[mid]
+          : (sortedWidths[mid - 1] + sortedWidths[mid]) / 2;
+      const minSafeWidth = sortedWidths.length > 0 ? sortedWidths[0] : contentWidth;
+      const safeWrapWidth = Math.max(
+        20,
+        Math.min(contentWidth, Math.max(minSafeWidth, medianWidth > 40 ? Math.round(medianWidth * 0.55) : 20)),
+      );
       const nextWrapped = wrapLines(safeWrapWidth, fontSize, letterSpacingScale);
       if (
         nextWrapped.lines.length === wrapped.lines.length

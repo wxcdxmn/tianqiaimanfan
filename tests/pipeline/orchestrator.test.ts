@@ -611,8 +611,13 @@ describe('runPipeline', () => {
     expect(artifacts.stageRegions.ocr[0].sourceText).toBe('こんにちは');
     expect(artifacts.stageRegions.merged[0]).toMatchObject({
       sourceText: 'merged',
+      bubbleBox: {
+        x: 1,
+        y: 2,
+        width: 3,
+        height: 4,
+      },
     });
-    expect(artifacts.stageRegions.merged[0].bubbleBox).toBeUndefined();
     expect(artifacts.stageRegions.merged[0].fontSize).toBeUndefined();
     expect(artifacts.stageRegions.ordered[0].bubbleBox).toEqual({
       x: 1,

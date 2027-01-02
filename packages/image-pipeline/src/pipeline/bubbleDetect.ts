@@ -410,16 +410,43 @@ export function matchRegionsToBubbles(
   for (const region of regions) {
     const cx = region.box.x + region.box.width / 2;
     const cy = region.box.y + region.box.height / 2;
+    const regionW = Math.max(1, region.box.width);
+    const regionH = Math.max(1, region.box.height);
 
     let bestBubble: BubbleDetection | null = null;
     let bestArea = Infinity;
+    let bestCoverage = 0;
 
     for (const bubble of bubbles) {
+      if (
+        bubble.box.x + bubble.box.width < region.box.x
+        || bubble.box.x > region.box.x + regionW
+        || bubble.box.y + bubble.box.height < region.box.y
+        || bubble.box.y > region.box.y + regionH
+      ) {
+        continue;
+      }
+      if (regionW > bubble.box.width * 1.25 || regionH > bubble.box.height * 1.25) {
+        continue;
+      }
       const area = bubble.box.width * bubble.box.height;
-      if (area >= bestArea) continue;
-
-      if (hasBubbleMaskPixel(bubble.mask, Math.round(cx), Math.round(cy))) {
+      const centerHit = hasBubbleMaskPixel(bubble.mask, Math.round(cx), Math.round(cy));
+      let hits = 0;
+      for (let gy = 0; gy < 5; gy += 1) {
+        const sy = Math.round(region.box.y + ((gy + 0.5) * regionH) / 5);
+        for (let gx = 0; gx < 5; gx += 1) {
+          if (hasBubbleMaskPixel(bubble.mask, Math.round(region.box.x + ((gx + 0.5) * regionW) / 5), sy)) {
+            hits += 1;
+          }
+        }
+      }
+      const coverage = hits / 25;
+      if (coverage < 0.36 && !(centerHit && coverage >= 0.24)) {
+        continue;
+      }
+      if (coverage > bestCoverage + 0.05 || (Math.abs(coverage - bestCoverage) <= 0.05 && area < bestArea)) {
         bestBubble = bubble;
+        bestCoverage = coverage;
         bestArea = area;
       }
     }
@@ -428,6 +455,8 @@ export function matchRegionsToBubbles(
       region.bubbleBox = { ...bestBubble.box };
       region.bubbleMask = bestBubble.mask;
     } else {
+      delete region.bubbleBox;
+      delete region.bubbleMask;
       unmatchedRegionIds.push(region.id);
     }
   }

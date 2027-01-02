@@ -2208,12 +2208,13 @@ export function expandRegionBeforeRender(
   const unrotatedBounds = quadBounds(unrotatedQuad);
 
   let singleAxisExpanded = false;
+  const maxExpandScale = expanded.bubbleMask || expanded.bubbleBox ? 1.25 : 1.5;
 
   if ((expanded.direction ?? "h") === "h") {
     const neededRows = countNeededRowsAtFontSize(measureCtx, text, contentWidth, initialFontSize, calcHorizontalLineCount);
     if (neededRows > usedRowsOrCols) {
       // With top-edge-based unrotation, extra rows consume height (y-axis).
-      const yfact = ((neededRows - usedRowsOrCols) / usedRowsOrCols) + 1;
+      const yfact = Math.min(maxExpandScale, ((neededRows - usedRowsOrCols) / usedRowsOrCols) + 1);
       const scaledUnrotated = scaleQuadFromOrigin(
         unrotatedQuad,
         1,
@@ -2240,7 +2241,7 @@ export function expandRegionBeforeRender(
     if (neededCols > usedRowsOrCols) {
       // Vertical columns grow along width (x-axis) in this coordinate frame.
       // Expand around center-x to avoid drifting the translated block to the right.
-      const xfact = ((neededCols - usedRowsOrCols) / usedRowsOrCols) + 1;
+      const xfact = Math.min(maxExpandScale, ((neededCols - usedRowsOrCols) / usedRowsOrCols) + 1);
       const originX = (unrotatedBounds.minX + unrotatedBounds.maxX) / 2;
       const scaledUnrotated = scaleQuadFromOrigin(
         unrotatedQuad,

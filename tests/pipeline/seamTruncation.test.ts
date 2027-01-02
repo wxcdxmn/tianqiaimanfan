@@ -6,12 +6,20 @@ import {
 } from '../../packages/image-pipeline/src/pipeline/seamTruncation';
 import type { TextRegion } from '../../packages/image-pipeline/src/types';
 
-function region(x: number, y: number, width: number, height: number, id = 'r1'): TextRegion {
+function region(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  id = 'r1',
+  overrides: Partial<TextRegion> = {},
+): TextRegion {
   return {
     id,
     box: { x, y, width, height },
-    sourceText: 'お前はもう死んでいる',
-    translatedText: '你已经死了',
+    sourceText: 'AB',
+    translatedText: '',
+    ...overrides,
   };
 }
 
@@ -23,11 +31,37 @@ describe('seamTruncation', () => {
     expect(isSeamTruncatedRegion(region(100, 200, 300, 80), W, H)).toBe(false);
   });
 
-  it('盒子贴到图像边缘判为可能截断', () => {
+  it('贴边残片（非气泡、单行且有效 CJK < 3）判为可能截断', () => {
     expect(isSeamTruncatedRegion(region(0, 200, 300, 80), W, H)).toBe(true); // 左边缘
     expect(isSeamTruncatedRegion(region(100, 0, 300, 80), W, H)).toBe(true); // 顶边缘
     expect(isSeamTruncatedRegion(region(100, H - 80, 300, 80), W, H)).toBe(true); // 底边缘
     expect(isSeamTruncatedRegion(region(W - 300, 200, 300, 80), W, H)).toBe(true); // 右边缘
+  });
+
+  it('贴边但属于气泡内、多行或含 >=3 个有效韩/日/中字符的对话放行', () => {
+    expect(
+      isSeamTruncatedRegion(
+        region(0, 200, 300, 80, 'bubble-edge', {
+          bubbleBox: { x: 0, y: 180, width: 320, height: 120 },
+        }),
+        W,
+        H,
+      ),
+    ).toBe(false);
+    expect(
+      isSeamTruncatedRegion(
+        region(0, 200, 300, 80, 'multiline-edge', { originalLineCount: 2 }),
+        W,
+        H,
+      ),
+    ).toBe(false);
+    expect(
+      isSeamTruncatedRegion(
+        region(0, 200, 300, 80, 'cjk-edge', { sourceText: '진짜로?' }),
+        W,
+        H,
+      ),
+    ).toBe(false);
   });
 
   it('超出容差 2px 即不算贴边', () => {
