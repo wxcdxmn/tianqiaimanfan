@@ -325,6 +325,11 @@ function rectVerticalGap(a: Rect, b: Rect): number {
   return 0;
 }
 
+function effectiveLineCount(region: TextRegion): number {
+  const actualLines = region.sourceText.split("\n").filter((line) => line.trim()).length;
+  return Math.max(1, region.originalLineCount ?? 1, actualLines);
+}
+
 function shouldMergeStackedFragments(a: TextRegion, b: TextRegion): boolean {
   const ra = a.box;
   const rb = b.box;
@@ -340,10 +345,10 @@ function shouldMergeStackedFragments(a: TextRegion, b: TextRegion): boolean {
   }
   const sizeA = a.fontSize && a.fontSize > 0
     ? a.fontSize
-    : ra.height / Math.max(1, a.originalLineCount ?? 1);
+    : ra.height / effectiveLineCount(a);
   const sizeB = b.fontSize && b.fontSize > 0
     ? b.fontSize
-    : rb.height / Math.max(1, b.originalLineCount ?? 1);
+    : rb.height / effectiveLineCount(b);
   if (Math.max(sizeA, sizeB) / Math.max(1, Math.min(sizeA, sizeB)) > 2.2) {
     return false;
   }
@@ -604,7 +609,7 @@ function regionEstimatedLineSize(region: TextRegion): number {
   const dir = region.direction ?? "h";
   return region.fontSize && region.fontSize > 0
     ? region.fontSize
-    : (dir === "v" ? region.box.width : region.box.height) / Math.max(1, region.originalLineCount ?? 1);
+    : (dir === "v" ? region.box.width : region.box.height) / effectiveLineCount(region);
 }
 
 function isLowConfidenceGiantFragment(region: TextRegion): boolean {
